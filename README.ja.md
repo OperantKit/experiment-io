@@ -77,6 +77,7 @@ print(runner.state_name, runner.component_responses, [len(f.calls) for f in feed
 | | `ScallopSubject` | 直前の強化子からの時間とともに反応率が上がります。FI では強化後休止 (PRP) のあとに反応が加速します |
 | | `SpacedRespondingSubject` | どの反応間時間 (IRT) が強化されるかで IRT が形作られます |
 | | `IrtCopyistSubject` | 強化された IRT を写します (Tanno & Silberberg, 2012) |
+| | `MprSubject` | 得た強化率、スケジュールの結合 (`("FR", n)`、`("VR", n)`、`"interval"` のどれかを実験者が渡します)、反応にかかる時間で反応率が決まります (Killeen の強化の数理原理、MPR)。強化子のあとに直前の強化間間隔の一定の割合だけ反応を止める休止を付けられます。既定は原典の公表値です (VR のラット、Killeen & Sitomer, 2003。FI のハト、Killeen, 2023) |
 | | `MatchingSubject` | 局所的な強化率が高いオペランダムへ反応を移します (逐次改良; Herrnstein & Vaughan, 1980) |
 | | `RaCSubject` | 2 つのオペランダム (標的・代替) を、選択としての再燃 (Resurgence as Choice) で反応します。選択肢の価値はセッションごとの強化率の履歴を時間で重みづけた平均で、代替を消去すると標的の反応が戻ります (再燃)。既定は原典の模擬に使われた値です (Shahan & Craig, 2017) |
 | シリアル | `SerialOperandum`、`SerialReinforcer`、`open_serial` (`experiment_io.hw.backends.serial`) | `readline` / `write` / `flush` を持つ任意のストリームで、改行区切りの JSON を話す装置。`open_serial` は pyserial で実際のポートを開きます |

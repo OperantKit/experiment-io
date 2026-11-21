@@ -765,6 +765,194 @@ class MultiVirtualSubject:
 
 
 # ---------------------------------------------------------------------------
+# Killeen's Mathematical Principles of Reinforcement (MPR)
+# ---------------------------------------------------------------------------
+
+#: Rats on VR (Killeen & Sitomer, 2003): response time ``delta`` (s),
+#: memory-decay ``beta`` (per response), specific activation ``a``
+#: (responses per reinforcer).
+MPR_RATIO_RAT_VR: dict[str, float] = {"delta": 0.25, "beta": 0.76, "a": 350.0}
+
+#: Pigeons on FI, terminal (running) rate (Killeen, 2023, fitting Schneider,
+#: 1969): ``k`` (responses per minute) and ``a`` (seconds).
+MPR_INTERVAL_PIGEON_FI: dict[str, float] = {"k_per_min": 147.0, "a_s": 414.0}
+
+_RATIO_KINDS = ("FR", "VR")
+
+
+def _coupling(kind: str, n: int, beta: float) -> float:
+    """Coupling coefficient ``C`` of a ratio schedule.
+
+    ``C_FR = 1 - (1 - beta)^n`` (Killeen & Sitomer, 2003, Eq. 5) and
+    ``C_VR = n / (n + (1 - beta) / beta)`` (Killeen, 2023, Eq. 11).
+    """
+    if kind == "FR":
+        return 1.0 - (1.0 - beta) ** n
+    return n / (n + (1.0 - beta) / beta)
+
+
+def mpr_ratio_rate(
+    n: int,
+    kind: str,
+    *,
+    delta: float = MPR_RATIO_RAT_VR["delta"],
+    beta: float = MPR_RATIO_RAT_VR["beta"],
+    a: float = MPR_RATIO_RAT_VR["a"],
+) -> float:
+    """Steady-state target response rate (per second) on ``FR n`` or ``VR n``.
+
+    ``b = C / delta - n / (delta a)`` (Killeen & Sitomer, 2003, Eq. 4),
+    floored at 0 (ratio strain).
+    """
+    if kind not in _RATIO_KINDS:
+        raise ValueError(f"kind must be 'FR' or 'VR', got {kind!r}")
+    return max(0.0, _coupling(kind, n, beta) / delta - n / (delta * a))
+
+
+def mpr_interval_rate(
+    r: float,
+    *,
+    k_per_min: float = MPR_INTERVAL_PIGEON_FI["k_per_min"],
+    a_s: float = MPR_INTERVAL_PIGEON_FI["a_s"],
+) -> float:
+    """Target response rate (per second) at ``r`` reinforcers per second on an interval schedule.
+
+    ``b = k r / (1/a + r)`` (Killeen, 2023, Eq. 13).
+    """
+    return (k_per_min / 60.0) * r / (1.0 / a_s + r)
+
+
+class MprSubject:
+    """Single-operandum responder following Killeen's (1994) MPR.
+
+    Response rate is set by the obtained rate of reinforcement ``r``
+    (arousal), the coupling of reinforcement to the target response, and
+    the response time. The parameter defaults are the published values
+    (``MPR_RATIO_RAT_VR``, ``MPR_INTERVAL_PIGEON_FI``) and are not tuned
+    to any test.
+
+    The subject is not told the schedule; the experimenter passes its form
+    as ``coupling``:
+
+    - ``("FR", n)`` / ``("VR", n)``: responding proceeds in cycles of the
+      response time ``delta`` plus an exponential wait with mean
+      ``1 / (a r)``; each cycle's response is the target response with
+      probability ``C`` (``C_FR = 1 - (1 - beta)^n``, ``C_VR = n / (n +
+      (1 - beta) / beta)``). The expected target rate is ``C / (delta +
+      1 / (a r))``, which on the ratio's feedback ``r = b / n`` gives
+      ``b = C / delta - n / (delta a)`` (Killeen & Sitomer, 2003).
+    - ``"interval"``: target responses form a Poisson process at
+      ``k r / (1/a + r)`` (Killeen, 2023, Eq. 13). With ``pause_fraction``
+      the subject withholds responding after each reinforcer for that
+      fraction of the preceding inter-reinforcement interval (Killeen,
+      1994: the FI pause is "about half of the interval"); ``None`` (the
+      default) means no pause.
+
+    Additions not in the sources (the sources give steady-state mean
+    rates, not a rule for emitting single responses): the cycle and
+    Poisson emission above; the estimate of ``r`` as reinforcers obtained
+    divided by the time spent responding (reinforcer access excluded),
+    with ``initial_r`` (reinforcers per second, required) used until the
+    first reinforcer; passing the schedule form as ``coupling``; and the
+    pause as a silent period at the start of each interval.
+
+    ``freeze_for_reinforcer`` is the reinforcer notification.
+
+    Killeen, P. R. (1994). Mathematical principles of reinforcement.
+    *Behavioral and Brain Sciences*, *17*(1), 105–172.
+    https://doi.org/10.1017/S0140525X00033628
+
+    Killeen, P. R., & Sitomer, M. T. (2003). MPR. *Behavioural Processes*,
+    *62*(1–3), 49–64. https://doi.org/10.1016/S0376-6357(03)00017-2
+
+    Killeen, P. R. (2023). Theory of reinforcement schedules. *Journal of
+    the Experimental Analysis of Behavior*, *120*(3), 289–319.
+    https://doi.org/10.1002/jeab.880
+    """
+
+    def __init__(
+        self,
+        *,
+        coupling: tuple[str, int] | str,
+        initial_r: float,
+        delta: float = MPR_RATIO_RAT_VR["delta"],
+        beta: float = MPR_RATIO_RAT_VR["beta"],
+        a: float = MPR_RATIO_RAT_VR["a"],
+        k_per_min: float = MPR_INTERVAL_PIGEON_FI["k_per_min"],
+        a_s: float = MPR_INTERVAL_PIGEON_FI["a_s"],
+        pause_fraction: float | None = None,
+        seed: int = 0,
+    ) -> None:
+        if coupling == "interval":
+            self._kind: str = "interval"
+            self._n = 0
+        elif isinstance(coupling, tuple) and len(coupling) == 2 and coupling[0] in _RATIO_KINDS:
+            kind, n = coupling
+            if not isinstance(n, int) or n < 1:
+                raise ValueError(f"ratio must be an int >= 1, got {n!r}")
+            self._kind, self._n = kind, n
+        else:
+            raise ValueError(f"coupling must be ('FR', n), ('VR', n) or 'interval', got {coupling!r}")
+        if initial_r <= 0:
+            raise ValueError(f"initial_r must be > 0, got {initial_r}")
+        if delta <= 0:
+            raise ValueError(f"delta must be > 0, got {delta}")
+        if not 0 < beta <= 1:
+            raise ValueError(f"beta must be in (0, 1], got {beta}")
+        if a <= 0 or k_per_min <= 0 or a_s <= 0:
+            raise ValueError("a, k_per_min and a_s must be > 0")
+        if pause_fraction is not None:
+            if self._kind != "interval":
+                raise ValueError("pause_fraction applies to the 'interval' coupling only")
+            if not 0 <= pause_fraction < 1:
+                raise ValueError(f"pause_fraction must be in [0, 1), got {pause_fraction}")
+        self.delta = delta
+        self.beta = beta
+        self.a = a
+        self.k_per_min = k_per_min
+        self.a_s = a_s
+        self.pause_fraction = pause_fraction
+        self._initial_r = initial_r
+        self._rng = random.Random(seed)
+        self._reinforcers = 0
+        self._time = 0.0
+        self._since_reinforcer = 0.0
+        self._pause = 0.0
+        self._c = _coupling(self._kind, self._n, beta) if self._kind != "interval" else 1.0
+
+    @property
+    def reinforcement_rate(self) -> float:
+        """Current estimate of ``r`` (reinforcers per second)."""
+        if self._reinforcers == 0 or self._time <= 0:
+            return self._initial_r
+        return self._reinforcers / self._time
+
+    def _exp(self, rate: float) -> float:
+        return -math.log(1.0 - self._rng.random()) / rate
+
+    def next_irt(self) -> float:
+        r = self.reinforcement_rate
+        irt = self._pause
+        self._pause = 0.0
+        if self._kind == "interval":
+            irt += self._exp(mpr_interval_rate(r, k_per_min=self.k_per_min, a_s=self.a_s))
+        else:
+            while True:
+                irt += self.delta + self._exp(self.a * r)
+                if self._rng.random() < self._c:
+                    break
+        self._time += irt
+        self._since_reinforcer += irt
+        return irt
+
+    def freeze_for_reinforcer(self, duration: float) -> None:
+        self._reinforcers += 1
+        if self.pause_fraction is not None:
+            self._pause = self.pause_fraction * self._since_reinforcer
+        self._since_reinforcer = 0.0
+
+
+# ---------------------------------------------------------------------------
 # Virtual HAL devices
 # ---------------------------------------------------------------------------
 
@@ -892,6 +1080,11 @@ __all__ = [
     "rac_values",
     "rac_rates",
     "MultiVirtualSubject",
+    "MprSubject",
+    "mpr_ratio_rate",
+    "mpr_interval_rate",
+    "MPR_RATIO_RAT_VR",
+    "MPR_INTERVAL_PIGEON_FI",
     "VirtualOperandum",
     "MultiVirtualOperandum",
     "RecordingReinforcer",
