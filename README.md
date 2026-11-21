@@ -78,6 +78,7 @@ The faster responder (2 responses/s) produced 9 of the 10 reinforcers, each deli
 | | `SpacedRespondingSubject` | Interresponse times (IRTs) shaped by which IRTs are reinforced |
 | | `IrtCopyistSubject` | Copies the IRTs that were reinforced (Tanno & Silberberg, 2012) |
 | | `MatchingSubject` | Shifts responding toward the operandum with the higher local reinforcement rate (melioration; Herrnstein & Vaughan, 1980) |
+| | `RaCSubject` | Two operanda (target, alternative) responding by Resurgence as Choice: the values of the options are temporally weighted histories of the session reinforcement rates, so the target recovers when the alternative is extinguished (resurgence); published simulation parameters by default (Shahan & Craig, 2017) |
 | Serial | `SerialOperandum`, `SerialReinforcer`, `open_serial` (`experiment_io.hw.backends.serial`) | A device that speaks newline-delimited JSON over any stream with `readline` / `write` / `flush`; `open_serial` opens a real port with pyserial |
 | HIL | `HilBridge` (`experiment_io.hw.backends.hil_bridge`) | Starts a HIL program and talks to it over its standard input and output |
 | Decision on the device | `drive_device`, `device_schedule_from_spec`, `check_decision_clock`, `probe_fixture` (`experiment_io.device`) | Loads an atomic schedule onto a device that decides the contingency itself, runs it until a number of reinforcers, and fetches the device's report; see [Decision on the device](#decision-on-the-device) |
@@ -188,6 +189,7 @@ G=git+https://github.com/OperantKit
 - Baum, W. M. (1993). Performances on ratio and interval schedules of reinforcement: Data and theory. *Journal of the Experimental Analysis of Behavior*, 59(2), 245–264. https://doi.org/10.1901/jeab.1993.59-245
 - Catania, A. C., Matthews, T. J., Silverman, P. J., & Yohalem, R. (1977). Yoked variable-ratio and variable-interval responding in pigeons. *Journal of the Experimental Analysis of Behavior*, 28(2), 155–161. https://doi.org/10.1901/jeab.1977.28-155
 - Herrnstein, R. J., & Vaughan, W. (1980). Melioration and behavioral allocation. In J. E. R. Staddon (Ed.), *Limits to action: The allocation of individual behavior* (pp. 143-176). Academic Press.
+- Shahan, T. A., & Craig, A. R. (2017). Resurgence as choice. *Behavioural Processes*, 141, 100–127. https://doi.org/10.1016/j.beproc.2016.10.006
 - Tanno, T., & Silberberg, A. (2012). The copyist model of response emission. *Psychonomic Bulletin & Review*, 19(5), 759–778. https://doi.org/10.3758/s13423-012-0267-1
 
 ## License

@@ -78,6 +78,7 @@ print(runner.state_name, runner.component_responses, [len(f.calls) for f in feed
 | | `SpacedRespondingSubject` | どの反応間時間 (IRT) が強化されるかで IRT が形作られます |
 | | `IrtCopyistSubject` | 強化された IRT を写します (Tanno & Silberberg, 2012) |
 | | `MatchingSubject` | 局所的な強化率が高いオペランダムへ反応を移します (逐次改良; Herrnstein & Vaughan, 1980) |
+| | `RaCSubject` | 2 つのオペランダム (標的・代替) を、選択としての再燃 (Resurgence as Choice) で反応します。選択肢の価値はセッションごとの強化率の履歴を時間で重みづけた平均で、代替を消去すると標的の反応が戻ります (再燃)。既定は原典の模擬に使われた値です (Shahan & Craig, 2017) |
 | シリアル | `SerialOperandum`、`SerialReinforcer`、`open_serial` (`experiment_io.hw.backends.serial`) | `readline` / `write` / `flush` を持つ任意のストリームで、改行区切りの JSON を話す装置。`open_serial` は pyserial で実際のポートを開きます |
 | HIL | `HilBridge` (`experiment_io.hw.backends.hil_bridge`) | HIL のプログラムを起動し、その標準入力と標準出力でやりとりします |
 | 機器での判断 | `drive_device`、`device_schedule_from_spec`、`check_decision_clock`、`probe_fixture` (`experiment_io.device`) | 随伴性を自分で判断する機器に単一のスケジュールを載せ、決めた数の強化子まで動かし、機器の報告を受け取ります。[機器での判断](#機器での判断) を参照 |
@@ -188,6 +189,7 @@ G=git+https://github.com/OperantKit
 - Baum, W. M. (1993). Performances on ratio and interval schedules of reinforcement: Data and theory. *Journal of the Experimental Analysis of Behavior*, 59(2), 245–264. https://doi.org/10.1901/jeab.1993.59-245
 - Catania, A. C., Matthews, T. J., Silverman, P. J., & Yohalem, R. (1977). Yoked variable-ratio and variable-interval responding in pigeons. *Journal of the Experimental Analysis of Behavior*, 28(2), 155–161. https://doi.org/10.1901/jeab.1977.28-155
 - Herrnstein, R. J., & Vaughan, W. (1980). Melioration and behavioral allocation. In J. E. R. Staddon (Ed.), *Limits to action: The allocation of individual behavior* (pp. 143-176). Academic Press.
+- Shahan, T. A., & Craig, A. R. (2017). Resurgence as choice. *Behavioural Processes*, 141, 100–127. https://doi.org/10.1016/j.beproc.2016.10.006
 - Tanno, T., & Silberberg, A. (2012). The copyist model of response emission. *Psychonomic Bulletin & Review*, 19(5), 759–778. https://doi.org/10.3758/s13423-012-0267-1
 
 ## ライセンス

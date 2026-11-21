@@ -456,6 +456,283 @@ class MatchingSubject:
         self._awaiting_outcome = False
 
 
+def _rac_option_value(history: list[float], lam: float) -> float:
+    """Temporally weighted value of one option (Shahan & Craig, 2017, Eqs. 8-10)."""
+    first = next((i for i, r in enumerate(history) if r > 0), None)
+    if first is None:
+        return 0.0
+    counted = history[first:]
+    n = len(counted)
+    c = lam * (sum(counted) / n) + 1.0
+    weights = [math.pow(n - i, -c) for i in range(n)]  # t_x = T - tau_x + 1
+    return sum(w * r for w, r in zip(weights, counted, strict=True)) / sum(weights)
+
+
+def rac_values(
+    history_t: list[float] | tuple[float, ...],
+    history_alt: list[float] | tuple[float, ...],
+    lam: float = 0.006,
+) -> tuple[float, float]:
+    """Values of the target and alternative options under Resurgence as Choice.
+
+    ``history_t`` and ``history_alt`` hold the reinforcement rate
+    (reinforcers/h) of each session, oldest first, up to and including the
+    session of interest. Each session ``x`` is weighted by
+    ``t_x ** -c / sum_i t_i ** -c`` with ``t_x = T - tau_x + 1`` and
+    ``c = lam * r + 1``, where ``r`` is the option's mean reinforcement
+    rate; the value is the weighted mean of the rates (Shahan & Craig,
+    2017, Eqs. 8-10).
+
+    An option's weights and mean rate are counted from the first session in
+    which it was reinforced ("across all of the sessions it has been
+    available"). Reading availability as the first reinforced session is
+    an addition not stated in the source. An option never reinforced has
+    value 0.
+    """
+    if len(history_t) != len(history_alt):
+        raise ValueError(
+            f"histories must have the same length, got {len(history_t)} and {len(history_alt)}"
+        )
+    return (
+        _rac_option_value(list(history_t), lam),
+        _rac_option_value(list(history_alt), lam),
+    )
+
+
+def rac_rates(
+    v_t: float,
+    v_alt: float,
+    k: float = 60.0,
+    a: float = 0.0005,
+    b: float = 1.0,
+) -> tuple[float, float]:
+    """Target and alternative response rates (responses/min) under Resurgence as Choice.
+
+    ``A = a (V_T + V_Alt)``, ``B_T = k V_T / (V_T + V_Alt / b + 1 / A)`` and
+    ``B_Alt = k (V_Alt / b) / (V_T + V_Alt / b + 1 / A)`` (Shahan & Craig,
+    2017, Eqs. 12-13; Shahan, Browning, & Nall, 2020, Eq. 2). With no value
+    on either option there is no responding.
+    """
+    arousal = a * (v_t + v_alt)
+    if arousal <= 0:
+        return 0.0, 0.0
+    denominator = v_t + v_alt / b + 1.0 / arousal
+    return k * v_t / denominator, k * (v_alt / b) / denominator
+
+
+class RaCSubject:
+    """Two-operandum responder governed by Resurgence as Choice (RaC).
+
+    Operandum 0 is the target response, operandum 1 the alternative. The
+    subject's response rates are ``rac_rates(*rac_values(...))``: the
+    values of the two options are temporally weighted means of the
+    session-by-session reinforcement rates the subject obtained, so that
+    after the alternative is extinguished the long history of the target
+    gives it a larger share again (resurgence). The defaults are the
+    parameter values the authors used in their simulations
+    (lambda = 0.006, k = 60, a = 0.0005, b = 1; Shahan & Craig, 2017;
+    Greer & Shahan, 2019), not best-fitting values.
+
+    The source model computes session rates from arranged reinforcement
+    rates and has no rule for emitting single responses. The following are
+    additions not in the source, needed to run it as a subject:
+
+    - Responses form a Poisson process at ``(B_T + B_Alt) / 60`` per
+      second; each response is the target with probability
+      ``B_T / (B_T + B_Alt)``.
+    - The subject counts its own time (the delays it returns plus the
+      reinforcer durations) and closes a session every ``session_s``
+      seconds, adding that session's obtained reinforcement rates
+      (reinforcers/h) to its history.
+    - A reinforcer (``freeze_for_reinforcer``) is credited to the operandum
+      of the last response returned.
+    - The source includes the session of interest in the sums. Every
+      ``update_s`` seconds the subject enters the current session's rates so
+      far (reinforcers obtained / time elapsed) as that session's rates and
+      recomputes its response rates; until the first update of a session it
+      responds at the rates of the end of the previous one.
+    - ``history_t`` / ``history_alt`` give a prior history. With none, the
+      first session is emitted at ``initial_rate_per_min`` split equally
+      between the operanda.
+    - An option counts from the first session in which it was reinforced
+      (see ``rac_values``). Until then its value is 0, so the source model
+      would never emit it and it could never contact the reinforcement
+      arranged for it (for example, an alternative that was on extinction
+      in Phase 1). An option not yet reinforced (in the history or so far in
+      the current session) is emitted at ``operant_level_per_min``
+      (default: half of ``initial_rate_per_min``, the first-session rate of
+      each operandum). The rate of a reinforced option is unchanged by this
+      rule, because an unreinforced option adds nothing to the
+      denominator of Eq. 13.
+
+    ``dm`` is reserved for the bias terms of Resurgence as Choice in
+    Context (RaC2; Shahan, Browning, & Nall, 2020, Eqs. 6-11), which has no
+    published default; any value other than ``None`` raises
+    ``NotImplementedError``.
+
+    Shahan, T. A., & Craig, A. R. (2017). Resurgence as Choice.
+    *Behavioural Processes*, *141*, 100-127.
+    https://doi.org/10.1016/j.beproc.2016.10.006
+
+    Shahan, T. A., Browning, K. O., & Nall, R. W. (2020). Resurgence as
+    Choice in Context: Treatment duration and on/off alternative
+    reinforcement. *Journal of the Experimental Analysis of Behavior*,
+    *113*(1), 57-76. https://doi.org/10.1002/jeab.563
+
+    Greer, B. D., & Shahan, T. A. (2019). Resurgence as Choice:
+    Implications for promoting durable behavior change. *Journal of Applied
+    Behavior Analysis*, *52*(3), 816-846. https://doi.org/10.1002/jaba.573
+    """
+
+    def __init__(
+        self,
+        *,
+        session_s: float,
+        initial_rate_per_min: float,
+        operant_level_per_min: float | None = None,
+        update_s: float = 60.0,
+        lam: float = 0.006,
+        k: float = 60.0,
+        a: float = 0.0005,
+        b: float = 1.0,
+        dm: float | None = None,
+        history_t: tuple[float, ...] = (),
+        history_alt: tuple[float, ...] = (),
+        seed: int = 0,
+    ) -> None:
+        if session_s <= 0:
+            raise ValueError(f"session_s must be > 0, got {session_s}")
+        if initial_rate_per_min <= 0:
+            raise ValueError(f"initial_rate_per_min must be > 0, got {initial_rate_per_min}")
+        if not 0 < update_s <= session_s:
+            raise ValueError(f"update_s must be in (0, session_s], got {update_s}")
+        if lam < 0:
+            raise ValueError(f"lam must be >= 0, got {lam}")
+        if k <= 0:
+            raise ValueError(f"k must be > 0, got {k}")
+        if a <= 0:
+            raise ValueError(f"a must be > 0, got {a}")
+        if b <= 0:
+            raise ValueError(f"b must be > 0, got {b}")
+        if len(history_t) != len(history_alt):
+            raise ValueError(
+                "history_t and history_alt must have the same length, "
+                f"got {len(history_t)} and {len(history_alt)}"
+            )
+        if any(r < 0 for r in (*history_t, *history_alt)):
+            raise ValueError("history rates must be >= 0")
+        if operant_level_per_min is None:
+            operant_level_per_min = initial_rate_per_min / 2.0
+        if operant_level_per_min <= 0:
+            raise ValueError(f"operant_level_per_min must be > 0, got {operant_level_per_min}")
+        if dm is not None:
+            raise NotImplementedError("RaC2 bias terms (dm) are not implemented")
+        self.session_s = session_s
+        self.initial_rate_per_min = initial_rate_per_min
+        self.operant_level_per_min = operant_level_per_min
+        self.update_s = update_s
+        self.lam = lam
+        self.k = k
+        self.a = a
+        self.b = b
+        self._history = ([float(r) for r in history_t], [float(r) for r in history_alt])
+        self._rng = random.Random(seed)
+        self._t = 0.0  # time within the current session
+        self._updates = 0  # updates made in the current session
+        self._next_update = min(update_s, session_s)
+        self._counts = [0, 0]
+        self._last: int | None = None
+        self._rates = self._start_of_session_rates()
+
+    @property
+    def n(self) -> int:
+        return 2
+
+    @property
+    def history_t(self) -> tuple[float, ...]:
+        """Obtained target reinforcement rate (reinforcers/h) of each closed session."""
+        return tuple(self._history[0])
+
+    @property
+    def history_alt(self) -> tuple[float, ...]:
+        """Obtained alternative reinforcement rate (reinforcers/h) of each closed session."""
+        return tuple(self._history[1])
+
+    @property
+    def rates(self) -> tuple[float, float]:
+        """Current target and alternative response rates (responses/min)."""
+        return self._rates
+
+    def _rates_for(self, history_t: list[float], history_alt: list[float]) -> tuple[float, float]:
+        v_t, v_alt = rac_values(history_t, history_alt, self.lam)
+        b_t, b_alt = rac_rates(v_t, v_alt, self.k, self.a, self.b)
+        # An option never reinforced has value 0 and would never be emitted,
+        # so it could never contact the reinforcement arranged for it.
+        if not any(r > 0 for r in history_t):
+            b_t = self.operant_level_per_min
+        if not any(r > 0 for r in history_alt):
+            b_alt = self.operant_level_per_min
+        return b_t, b_alt
+
+    def _start_of_session_rates(self) -> tuple[float, float]:
+        if not self._history[0]:
+            half = self.initial_rate_per_min / 2.0
+            return half, half
+        return self._rates_for(*self._history)
+
+    def _on_boundary(self) -> None:
+        """Handle reaching ``_next_update``: an update or the end of the session."""
+        if self._next_update >= self.session_s:
+            for i in range(2):
+                self._history[i].append(self._counts[i] * 3600.0 / self.session_s)
+            self._counts = [0, 0]
+            self._t = 0.0
+            self._updates = 0
+            self._rates = self._start_of_session_rates()
+        else:
+            self._t = self._next_update
+            self._updates += 1
+            if self._history[0]:
+                current = [c * 3600.0 / self._t for c in self._counts]
+                self._rates = self._rates_for(
+                    [*self._history[0], current[0]], [*self._history[1], current[1]]
+                )
+        self._next_update = min((self._updates + 1) * self.update_s, self.session_s)
+
+    def _advance(self, dt: float) -> None:
+        while dt > 0:
+            gap = self._next_update - self._t
+            if dt < gap:
+                self._t += dt
+                return
+            dt -= gap
+            self._on_boundary()
+
+    def next_event(self) -> tuple[int, float]:
+        waited = 0.0
+        while True:
+            b_t, b_alt = self._rates
+            total = (b_t + b_alt) / 60.0
+            gap = self._next_update - self._t
+            if total > 0:
+                delay = -math.log(1.0 - self._rng.random()) / total
+                if delay < gap:
+                    self._t += delay
+                    waited += delay
+                    break
+            waited += gap
+            self._on_boundary()
+        operandum = 0 if self._rng.random() * (b_t + b_alt) < b_t else 1
+        self._last = operandum
+        return operandum, waited
+
+    def freeze_for_reinforcer(self, duration: float) -> None:
+        if self._last is not None:
+            self._counts[self._last] += 1
+        self._last = None
+        self._advance(duration)
+
+
 class MultiVirtualSubject:
     """N independent Poisson responders, one per operandum."""
 
@@ -611,6 +888,9 @@ __all__ = [
     "SingleSubject",
     "MultiSubject",
     "MatchingSubject",
+    "RaCSubject",
+    "rac_values",
+    "rac_rates",
     "MultiVirtualSubject",
     "VirtualOperandum",
     "MultiVirtualOperandum",
