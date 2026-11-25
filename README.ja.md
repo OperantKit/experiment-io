@@ -132,7 +132,7 @@ bridge = HilBridge(binary="/path/to/hil-program")
 
 ### セッションの時刻
 
-セッションは `drive` に渡した `clock` だけで進みます。`drive` は反応をセッションに渡すとき、その瞬間の `clock()` を時刻にします。装置の `ts` は `ResponseSample.timestamp` に記録として残り、セッションの時刻にはなりません。装置の行がホストに届くのは反応の 1〜7 ミリ秒後 (Teensy 4.1 と USB で測った値) で、そのときには `drive` がホストの時計で tick を既に進めています。装置の時刻を使うとセッションの時刻が戻り、スケジュールが `ScheduleStateError: Non-monotonic time` で止まります。そのため、装置の時計をホストの時計に合わせる必要はありません。
+セッションは `drive` に渡した `clock` だけで進みます。`drive` は反応をセッションに渡すとき、その瞬間の `clock()` を時刻にします。装置の `ts` は `ResponseSample.timestamp` に記録として残り、セッションの時刻にはなりません。装置の行がホストに届くのは反応の 1〜7 ミリ秒後 (Teensy 4.1 と USB で測った値) で、そのときには `drive` がホストの時計で tick を既に進めています。装置の時刻を使うとセッションの時刻が戻り、スケジュールが `ScheduleStateError: Non-monotonic time` で止まります。そのため、装置の時計をホストの時計に合わせる必要はありません。上流のソースでは、Teensy のコアは、埋まっていない送信バッファを最後の書き込みから 75 マイクロ秒後に送り (`usb_serial.c` の [63](https://github.com/PaulStoffregen/cores/blob/27adf000f85619481a47233bb977b64ac41f71d8/teensy4/usb_serial.c#L63) 行と [390](https://github.com/PaulStoffregen/cores/blob/27adf000f85619481a47233bb977b64ac41f71d8/teensy4/usb_serial.c#L390) 行)、pyserial の POSIX 版の read は `timeout=0` なら何も届いていないときすぐ戻る ([`serialposix.py` の 569〜578 行](https://github.com/pyserial/pyserial/blob/a5c48d445fbc1943d4fabf8d9090a50fda3172fd/serial/serialposix.py#L569-L578)) ので、行は届いた後の最初の poll で読まれます。1〜7 ミリ秒という値そのものは測定値で、どちらのソースからも導けません。
 
 装置の時刻を残すには `on_response` を渡します。各サンプルと、それに付けたセッションの時刻を受け取ります。
 

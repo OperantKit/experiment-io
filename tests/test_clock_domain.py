@@ -35,6 +35,7 @@ from experiment_io.hw.protocols import ResponseSample
 
 # Receive delay minus device time measured on a Teensy 4.1 over USB serial:
 # median 1.25 ms, maximum 7.0 ms.
+# Not derivable from the core's 75 µs transmit flush: https://github.com/PaulStoffregen/cores/blob/27adf000f85619481a47233bb977b64ac41f71d8/teensy4/usb_serial.c#L63
 _DELAYS = (0.001, 0.00125, 0.003, 0.007)
 
 
