@@ -10,7 +10,7 @@ that says how to run it on the host instead.
 The device speaks JSON lines. Commands: ``load`` (``schedule: {type,
 params}`` in the conformance fixture form, ``reinforcer: {op, duration}``,
 ``stop_after: {reinforcers}``), ``start``, ``stop``, ``report`` and
-``probe``. Events: ``loaded {firmware}``, ``error {code}``, ``started {ts,
+``probe``. Events: ``loaded {firmware}``, ``error {code, msg}``, ``started {ts,
 seq}``, ``response``, ``reinforcer_start``, ``reinforcer_end``,
 ``stopped``, ``report`` and ``outcome``. Session time is the device clock:
 ``session_start`` is the ``ts`` of ``started`` and every event carries the
@@ -156,13 +156,18 @@ def _quiet(port: Port, clock: Clock) -> None:
         reset()
 
 
+def _error_text(reply: Mapping[str, Any]) -> str:
+    code, msg = reply.get("code"), reply.get("msg")
+    return f"device error {code}: {msg}" if msg else f"device error {code}"
+
+
 def _load(port: Port, clock: Clock, label: str, command: dict[str, Any]) -> dict[str, Any]:
     _send(port, command)
     reply = _await(port, clock, {"loaded", "error"}, _REPLY_TIMEOUT_S)
     if reply is None:
         raise OSError("the device did not answer load")
     if reply["kind"] == "error":
-        raise DeviceUnsupportedError(_host_hint(label, f"device error {reply.get('code')}"))
+        raise DeviceUnsupportedError(_host_hint(label, _error_text(reply)))
     return reply
 
 
@@ -183,7 +188,12 @@ class DeviceEvent:
 
 @dataclass(frozen=True)
 class DeviceRun:
-    """Outcome of one run decided on the device."""
+    """Outcome of one run decided on the device.
+
+    ``n_errors`` counts the ``error`` lines read between ``started`` and the
+    end of the session, and ``first_error`` is the ``code`` and ``msg`` of the
+    first one (``None`` when there was none). An error does not end the run.
+    """
 
     label: str
     target_reinforcers: int
@@ -198,6 +208,8 @@ class DeviceRun:
     session_start: float | None = None
     host_minus_device_ms: list[float] = field(default_factory=list)
     device: dict[str, Any] | None = None
+    n_errors: int = 0
+    first_error: dict[str, Any] | None = None
 
 
 def drive_device(
@@ -216,7 +228,10 @@ def drive_device(
     """Load ``schedule`` on the device, run until ``reinforcers``, and fetch its report.
 
     ``schedule`` is a conformance spec ``{type, params}``; it is checked with
-    :func:`device_schedule_from_spec` before the port is opened.
+    :func:`device_schedule_from_spec` before the port is opened. An
+    ``error`` in answer to ``start`` raises :class:`OSError` with the device's
+    code and message, before ``on_start``; errors later in the session are
+    counted in the result and do not stop it.
     ``on_start(session_start, firmware)`` runs once the device has started,
     before any event; ``on_event`` receives each response and reinforcer
     edge in order. Raises :class:`DeviceUnsupportedError` before anything
@@ -247,15 +262,18 @@ def drive_device(
         firmware = None if firmware is None else str(firmware)
         _send(port, {"cmd": "start"})
         host_start = clock()
-        started = _await(port, clock, {"started"}, _REPLY_TIMEOUT_S)
+        started = _await(port, clock, {"started", "error"}, _REPLY_TIMEOUT_S)
         if started is None:
             raise OSError("the device did not answer start")
+        if started["kind"] == "error":
+            raise OSError(f"the device refused start ({_error_text(started)})")
         session_start = float(started["ts"])
         last_seq = int(started.get("seq", 0))
         if on_start is not None:
             on_start(session_start, firmware)
 
-        n_resp = n_sr = gaps = 0
+        n_resp = n_sr = gaps = n_errors = 0
+        first_error: dict[str, Any] | None = None
         lags: list[float] = []
         stopped = False
         deadline = host_start + max_duration
@@ -272,6 +290,11 @@ def drive_device(
             if kind == "stopped":
                 stopped = True
                 break
+            if kind == "error":
+                n_errors += 1
+                if first_error is None:
+                    first_error = {"code": data.get("code"), "msg": data.get("msg")}
+                continue
             if kind not in EVENT_KINDS:
                 continue
             ts = float(data["ts"])
@@ -307,6 +330,8 @@ def drive_device(
         n_responses=n_resp,
         elapsed_s=round(elapsed, 3),
         seq_gaps=gaps,
+        n_errors=n_errors,
+        first_error=first_error,
         firmware=firmware,
         session_start=session_start,
         host_minus_device_ms=lags,

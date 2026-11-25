@@ -157,13 +157,13 @@ Where the contingency is decided is the researcher's choice: on the host (`drive
 host -> device   {"cmd": "load", "schedule": {"type": "FR", "params": {"n": 5}},
                   "reinforcer": {"op": 0, "duration": 0.05}, "stop_after": {"reinforcers": 20}}
                  {"cmd": "start"}   {"cmd": "stop"}   {"cmd": "report"}
-device -> host   {"kind": "loaded", "firmware": "..."}   {"kind": "error", "code": "..."}
+device -> host   {"kind": "loaded", "firmware": "..."}   {"kind": "error", "code": "...", "msg": "..."}
                  {"kind": "started", "ts": 12.5, "seq": 0}
                  {"kind": "response", "op": 0, "ts": 13.1, "seq": 1}
                  {"kind": "reinforcer_start", ...}   {"kind": "reinforcer_end", ...}   {"kind": "stopped", ...}
 ```
 
-`drive_device` takes the schedule as a `{type, params}` spec (the conformance fixture form) and checks it before the port is opened: only the atomic schedules in `SUPPORTED_ON_DEVICE` pass, and the random ones (`SEEDED_ON_DEVICE`) need a `seed`. A refused schedule raises `DeviceUnsupportedError` with a message that ends in how to run it on the host instead. Session time is the device clock: `on_start(session_start, firmware)` receives the `ts` of `started`, and `on_event` receives each response and reinforcer edge with the device's `ts`. Turning an expression into a spec and writing a log are left to the caller.
+`drive_device` takes the schedule as a `{type, params}` spec (the conformance fixture form) and checks it before the port is opened: only the atomic schedules in `SUPPORTED_ON_DEVICE` pass, and the random ones (`SEEDED_ON_DEVICE`) need a `seed`. A refused schedule raises `DeviceUnsupportedError` with a message that ends in how to run it on the host instead. Session time is the device clock: `on_start(session_start, firmware)` receives the `ts` of `started`, and `on_event` receives each response and reinforcer edge with the device's `ts`. An `error` in answer to `load` raises `DeviceUnsupportedError` and one in answer to `start` raises `OSError`, both with the device's `code` and `msg`. An `error` during the session does not stop it: the returned `DeviceRun` counts them in `n_errors` and keeps the first one's `code` and `msg` in `first_error`. Turning an expression into a spec and writing a log are left to the caller.
 
 ## Limitations
 

@@ -157,13 +157,13 @@ drive(runner, [lever], [feeder], time.monotonic,
 host -> device   {"cmd": "load", "schedule": {"type": "FR", "params": {"n": 5}},
                   "reinforcer": {"op": 0, "duration": 0.05}, "stop_after": {"reinforcers": 20}}
                  {"cmd": "start"}   {"cmd": "stop"}   {"cmd": "report"}
-device -> host   {"kind": "loaded", "firmware": "..."}   {"kind": "error", "code": "..."}
+device -> host   {"kind": "loaded", "firmware": "..."}   {"kind": "error", "code": "...", "msg": "..."}
                  {"kind": "started", "ts": 12.5, "seq": 0}
                  {"kind": "response", "op": 0, "ts": 13.1, "seq": 1}
                  {"kind": "reinforcer_start", ...}   {"kind": "reinforcer_end", ...}   {"kind": "stopped", ...}
 ```
 
-`drive_device` はスケジュールを `{type, params}` の形 (適合試験の fixture と同じ形) で受け取り、ポートを開く前に検めます。通るのは `SUPPORTED_ON_DEVICE` の単一スケジュールだけで、乱数を使うもの (`SEEDED_ON_DEVICE`) には `seed` が要ります。通らないスケジュールは `DeviceUnsupportedError` になり、そのメッセージの最後にホストで動かす方法が書かれます。セッションの時刻は機器の時計です。`on_start(session_start, firmware)` は `started` の `ts` を受け取り、`on_event` は反応と強化子の始まり・終わりを機器の `ts` 付きで 1 つずつ受け取ります。式から形への変換とログの書き込みは、呼び出し側が行います。
+`drive_device` はスケジュールを `{type, params}` の形 (適合試験の fixture と同じ形) で受け取り、ポートを開く前に検めます。通るのは `SUPPORTED_ON_DEVICE` の単一スケジュールだけで、乱数を使うもの (`SEEDED_ON_DEVICE`) には `seed` が要ります。通らないスケジュールは `DeviceUnsupportedError` になり、そのメッセージの最後にホストで動かす方法が書かれます。セッションの時刻は機器の時計です。`on_start(session_start, firmware)` は `started` の `ts` を受け取り、`on_event` は反応と強化子の始まり・終わりを機器の `ts` 付きで 1 つずつ受け取ります。`load` への返事が `error` なら `DeviceUnsupportedError`、`start` への返事が `error` なら `OSError` になり、どちらにも機器の `code` と `msg` が入ります。セッション中の `error` ではセッションは止まりません。戻り値の `DeviceRun` の `n_errors` がその件数で、`first_error` が最初の 1 件の `code` と `msg` です。式から形への変換とログの書き込みは、呼び出し側が行います。
 
 ## 制限
 

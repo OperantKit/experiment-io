@@ -287,3 +287,124 @@ def test_an_unsupported_schedule_never_opens_the_port():
     with pytest.raises(ValueError):
         drive_device(open_port, {"type": "CRF", "params": {}}, reinforcers=0)
     assert opened == []
+
+
+class _ErringPort(_FakeDevicePort):
+    """The fake device, sending ``error`` lines the way the firmware does.
+
+    ``session_errors`` follow the first press, in order and with a ``seq``;
+    ``refuse_start`` / ``refuse_load`` answer that command with an error.
+    """
+
+    def __init__(
+        self,
+        clock: ManualClock,
+        *,
+        session_errors: tuple[dict[str, object], ...] = (),
+        refuse_start: dict[str, object] | None = None,
+        refuse_load: dict[str, object] | None = None,
+    ) -> None:
+        super().__init__(clock)
+        self._session_errors = list(session_errors)
+        self._refuse = {"start": refuse_start, "load": refuse_load}
+
+    def _say(self, t: float, obj: dict[str, object], with_seq: bool = True) -> None:
+        super()._say(t, obj, with_seq)
+        if obj["kind"] == "response":
+            while self._session_errors:
+                super()._say(t, {"kind": "error", **self._session_errors.pop(0)})
+
+    def write(self, data: bytes) -> int:
+        cmd = json.loads(data.decode())
+        refusal = self._refuse.get(cmd.get("cmd"))
+        if refusal is not None:
+            self.commands.append(cmd)
+            self._say(self.clock(), {"kind": "error", **refusal})
+            return len(data)
+        return super().write(data)
+
+
+_CRF = {"type": "CRF", "params": {}}
+
+
+def test_a_start_error_is_raised_with_its_code_and_message():
+    clock = ManualClock()
+    port = _ErringPort(
+        clock, refuse_start={"code": "bad_state", "msg": "start needs a loaded schedule"}
+    )
+    starts: list[float] = []
+
+    with pytest.raises(OSError) as err:
+        drive_device(
+            lambda: port,
+            _CRF,
+            reinforcers=2,
+            clock=clock,
+            on_start=lambda start, _firmware: starts.append(start),
+        )
+
+    assert "bad_state" in str(err.value)
+    assert "start needs a loaded schedule" in str(err.value)
+    assert "did not answer" not in str(err.value)
+    assert clock() < 1.0  # it did not wait for the reply timeout
+    assert starts == []
+    assert port.closed == 1
+
+
+def test_errors_during_the_session_are_counted_and_the_first_is_kept():
+    clock = ManualClock()
+    port = _ErringPort(
+        clock,
+        session_errors=(
+            {"code": "bad_request", "msg": "time went backwards"},
+            {"code": "bad_state", "msg": "second"},
+        ),
+    )
+    events: list[DeviceEvent] = []
+
+    run = drive_device(lambda: port, _CRF, reinforcers=2, clock=clock, on_event=events.append)
+
+    assert run.n_errors == 2
+    assert run.first_error == {"code": "bad_request", "msg": "time went backwards"}
+    assert run.finished
+    assert run.seq_gaps == 0
+    assert "error" not in {e.kind for e in events}
+
+
+def test_an_error_line_without_code_or_message_is_counted_too():
+    clock = ManualClock()
+    port = _ErringPort(clock, session_errors=({},))
+
+    run = drive_device(lambda: port, _CRF, reinforcers=1, clock=clock)
+
+    assert run.n_errors == 1
+    assert run.first_error == {"code": None, "msg": None}
+
+
+def test_a_run_without_errors_says_so():
+    clock = ManualClock()
+
+    run = drive_device(lambda: _FakeDevicePort(clock), _CRF, reinforcers=1, clock=clock)
+
+    assert run.n_errors == 0
+    assert run.first_error is None
+
+
+def test_a_load_error_is_raised_with_its_message():
+    clock = ManualClock()
+    port = _ErringPort(clock, refuse_load={"code": "bad_params", "msg": "n must be >= 1"})
+
+    with pytest.raises(DeviceUnsupportedError) as err:
+        drive_device(lambda: port, _CRF, reinforcers=1, clock=clock)
+
+    assert "bad_params" in str(err.value)
+    assert "n must be >= 1" in str(err.value)
+    assert "--decision host" in str(err.value)
+
+
+def test_a_load_error_without_a_message_names_only_the_code():
+    clock = ManualClock()
+    port = _ErringPort(clock, refuse_load={"code": "no_room"})
+
+    with pytest.raises(DeviceUnsupportedError, match=r"device error no_room;"):
+        drive_device(lambda: port, _CRF, reinforcers=1, clock=clock)
