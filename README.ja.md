@@ -20,15 +20,15 @@ pip install git+https://github.com/OperantKit/experiment-io
 pip install pyserial     # 任意: 実際のシリアルポートを開くときだけ
 ```
 
-下の例ではセッションも必要です。セッションは session-runner とその下のパッケージが提供します。これらも、依存の解決をせずに一緒に GitHub から入れます。
+下の例ではセッションも必要です。セッションは session-runner とその下のパッケージが提供します。これらも一緒に GitHub から入れます。
 
 ```bash
 # PyPI に公開されるまでは、OperantKit の依存と一緒に GitHub から入れる。
 G=git+https://github.com/OperantKit
-pip install --no-deps $G/contingency-dsl-py $G/contingency-py $G/experiment-core $G/session-runner
+pip install $G/contingency-dsl-py $G/contingency-py $G/session-recorder $G/experiment-core $G/session-runner
 ```
 
-`--no-deps` が要るのは、GitHub から入れた版が開発版の番号を名乗り、互いの版の範囲を満たさないためです。付けずに `pip install` すると `ResolutionImpossible` で止まります。同じ理由で `pip check` はこの版の不一致を報告しますが、下の例の動作には影響しません。OperantKit 以外のパッケージは要りません。
+依存は pip が解決するので、`pip check` は何も報告しません。OperantKit 以外のパッケージは要りません。
 
 ## 例
 
@@ -180,7 +180,7 @@ device -> host   {"kind": "loaded", "firmware": "..."}   {"kind": "error", "code
 git clone https://github.com/OperantKit/experiment-io && cd experiment-io
 python -m venv .venv
 G=git+https://github.com/OperantKit
-.venv/bin/python -m pip install --no-deps $G/contingency-dsl-py $G/contingency-py $G/experiment-core $G/session-runner -e .
+.venv/bin/python -m pip install --no-deps $G/contingency-dsl-py $G/contingency-py $G/session-recorder $G/experiment-core $G/session-runner -e .
 .venv/bin/python -m pip install pytest pytest-cov hypothesis
 .venv/bin/pytest
 ```

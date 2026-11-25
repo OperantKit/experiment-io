@@ -20,15 +20,15 @@ pip install git+https://github.com/OperantKit/experiment-io
 pip install pyserial     # optional: only to open a real serial port
 ```
 
-The example below also needs a session, which comes from session-runner and the packages under it. Install them from GitHub together, without dependency resolution:
+The example below also needs a session, which comes from session-runner and the packages under it. Install them from GitHub together:
 
 ```bash
 # Until the PyPI release, install from GitHub together with its OperantKit dependencies.
 G=git+https://github.com/OperantKit
-pip install --no-deps $G/contingency-dsl-py $G/contingency-py $G/experiment-core $G/session-runner
+pip install $G/contingency-dsl-py $G/contingency-py $G/session-recorder $G/experiment-core $G/session-runner
 ```
 
-`--no-deps` is needed because the GitHub builds carry development version numbers that do not satisfy each other's version ranges, so plain `pip install` stops with `ResolutionImpossible`. For the same reason `pip check` reports these version mismatches; they do not affect the example below. No third-party packages are needed.
+pip resolves the dependencies between them, and `pip check` reports nothing. No third-party packages are needed.
 
 ## Example
 
@@ -180,7 +180,7 @@ device -> host   {"kind": "loaded", "firmware": "..."}   {"kind": "error", "code
 git clone https://github.com/OperantKit/experiment-io && cd experiment-io
 python -m venv .venv
 G=git+https://github.com/OperantKit
-.venv/bin/python -m pip install --no-deps $G/contingency-dsl-py $G/contingency-py $G/experiment-core $G/session-runner -e .
+.venv/bin/python -m pip install --no-deps $G/contingency-dsl-py $G/contingency-py $G/session-recorder $G/experiment-core $G/session-runner -e .
 .venv/bin/python -m pip install pytest pytest-cov hypothesis
 .venv/bin/pytest
 ```
