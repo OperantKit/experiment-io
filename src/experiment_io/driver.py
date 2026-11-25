@@ -27,6 +27,7 @@ from collections import deque
 from collections.abc import Callable, Sequence
 from typing import Protocol, runtime_checkable
 
+from .errors import DeviceDisconnected
 from .hw import Operandum, Reinforcer, ResponseSample
 
 
@@ -106,6 +107,11 @@ def drive(
     :class:`SessionDriverLike` are called as before. Virtual operanda
     advance ``clock`` themselves, so for them the two times are equal.
 
+    When the port to a device fails, the
+    :class:`~experiment_io.errors.DeviceDisconnected` raised by its backend
+    ends the loop; the devices are closed as on any other exit, and an
+    ``OSError`` from closing them does not replace it.
+
     Parameters
     ----------
     driver:
@@ -145,6 +151,7 @@ def drive(
     respond = _responder(driver, is_concurrent_resolved)
     has_virtual = _has_virtual_subjects(operanda)
 
+    disconnected = False
     try:
         session_start = clock()
         pending: deque[ResponseSample] = deque()
@@ -189,20 +196,28 @@ def drive(
             raise RuntimeError(
                 f"drive: did not finish within {max_steps} steps"
             )
+    except DeviceDisconnected:
+        disconnected = True
+        raise
     finally:
-        for op in operanda:
-            close = getattr(op, "close", None)
-            if callable(close):
-                close()
-        for rein in reinforcers:
-            close = getattr(rein, "close", None)
-            if callable(close):
-                close()
+        _close_all([*operanda, *reinforcers], ignore_os_errors=disconnected)
 
 
 # ----------------------------------------------------------------------
 # Helpers
 # ----------------------------------------------------------------------
+
+
+def _close_all(devices: Sequence[object], *, ignore_os_errors: bool) -> None:
+    for device in devices:
+        close = getattr(device, "close", None)
+        if not callable(close):
+            continue
+        try:
+            close()
+        except OSError:
+            if not ignore_os_errors:
+                raise
 
 
 def _resolve_concurrent(

@@ -98,6 +98,8 @@ host -> device   {"cmd": "reinforcer", "op": 0, "duration": 3.0}
 
 A pyserial `Serial` can be passed as is, and so can a text stream such as `io.StringIO`. Commands are written as UTF-8 bytes, or as text when the stream is a text stream. With `timeout=0` a read can return a line whose newline has not arrived yet; `SerialOperandum` keeps that part and reads the line once the rest arrives, so a response split across two polls is not lost.
 
+When the port fails during a session, `drive` and `drive_device` stop with `DeviceDisconnected` (an `OSError`, importable from `experiment_io`), whose `operation` is `"read"` or `"write"` and whose `__cause__` is the port's own error; they do not reconnect. A port that stays open and silent raises nothing, because silence is also what a subject that does not respond looks like, so bound the session with `max_duration`.
+
 ```python
 # requires pyserial and a device on the port
 from experiment_io.hw.backends.serial import SerialOperandum, SerialReinforcer, open_serial

@@ -16,5 +16,6 @@ except PackageNotFoundError:  # pragma: no cover - fallback when not installed
     __version__ = "0.0.0+unknown"
 
 from .driver import SessionDriverLike, drive
+from .errors import DeviceDisconnected
 
-__all__ = ["SessionDriverLike", "__version__", "drive"]
+__all__ = ["DeviceDisconnected", "SessionDriverLike", "__version__", "drive"]

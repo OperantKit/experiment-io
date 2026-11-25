@@ -25,6 +25,10 @@ Host -> device (one JSON object per line)::
 
     {"cmd": "reinforcer", "op": <int>, "duration": <float>}
 
+A port that fails while it is read or written (pyserial raises
+``SerialException``, an ``OSError``) raises
+:class:`experiment_io.DeviceDisconnected`.
+
 Use :func:`open_serial` for the convenience case of attaching to a real
 ``/dev/tty*`` port via pyserial (lazy import — pyserial is optional).
 """
@@ -36,6 +40,7 @@ import json
 import logging
 from typing import Any, Protocol
 
+from ...errors import raise_port_error
 from ..protocols import ResponseSample
 
 logger = logging.getLogger(__name__)
@@ -58,7 +63,10 @@ class SerialOperandum:
     def _next_line(self) -> str | None:
         """Return the next complete line, or ``None`` when none is ready."""
         while True:
-            chunk = self.stream.readline()
+            try:
+                chunk = self.stream.readline()
+            except OSError as exc:
+                raise_port_error(exc, "read")
             if not chunk:
                 return None
             if self._partial:
@@ -144,10 +152,13 @@ class SerialReinforcer:
             "op": self.operandum_index,
             "duration": float(duration),
         }
-        self._write_line(json.dumps(cmd) + "\n")
-        flush = getattr(self.stream, "flush", None)
-        if callable(flush):
-            flush()
+        try:
+            self._write_line(json.dumps(cmd) + "\n")
+            flush = getattr(self.stream, "flush", None)
+            if callable(flush):
+                flush()
+        except OSError as exc:
+            raise_port_error(exc, "write")
 
     def close(self) -> None:
         close = getattr(self.stream, "close", None)

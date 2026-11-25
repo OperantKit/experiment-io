@@ -31,6 +31,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from .errors import DeviceDisconnected, raise_port_error
+
 __all__ = [
     "DECISIONS",
     "DEVICE_CLOCK_TYPE",
@@ -112,8 +114,11 @@ def device_schedule_from_spec(spec: Mapping[str, Any], label: str) -> dict[str, 
 
 
 def _send(port: Port, command: dict[str, Any]) -> None:
-    port.write((json.dumps(command) + "\n").encode())
-    port.flush()
+    try:
+        port.write((json.dumps(command) + "\n").encode())
+        port.flush()
+    except OSError as exc:
+        raise_port_error(exc, "write")
 
 
 def _wait(clock: Clock, seconds: float) -> None:
@@ -125,7 +130,10 @@ def _wait(clock: Clock, seconds: float) -> None:
 
 
 def _read_json(port: Port) -> dict[str, Any] | None:
-    raw = port.readline()
+    try:
+        raw = port.readline()
+    except OSError as exc:
+        raise_port_error(exc, "read")
     text = (raw.decode(errors="replace") if isinstance(raw, bytes) else str(raw)).strip()
     if not text:
         return None
@@ -235,7 +243,9 @@ def drive_device(
     ``on_start(session_start, firmware)`` runs once the device has started,
     before any event; ``on_event`` receives each response and reinforcer
     edge in order. Raises :class:`DeviceUnsupportedError` before anything
-    starts when the device cannot decide the schedule.
+    starts when the device cannot decide the schedule, and
+    :class:`experiment_io.DeviceDisconnected` when the port fails; the device
+    may then still be running the schedule on its own.
     """
     if reinforcers < 1:
         raise ValueError("reinforcers must be >= 1")
@@ -245,6 +255,7 @@ def drive_device(
     clock = clock or time.monotonic
 
     port = open_port()
+    disconnected = False
     try:
         _quiet(port, clock)
         loaded = _load(
@@ -318,8 +329,15 @@ def drive_device(
             _send(port, {"cmd": "stop"})
         _send(port, {"cmd": "report"})
         report = _await(port, clock, {"report"}, report_timeout)
+    except DeviceDisconnected:
+        disconnected = True
+        raise
     finally:
-        port.close()
+        try:
+            port.close()
+        except OSError:
+            if not disconnected:  # the disconnect is the error to report
+                raise
 
     return DeviceRun(
         label=name,

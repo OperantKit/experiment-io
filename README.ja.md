@@ -98,6 +98,8 @@ host -> device   {"cmd": "reinforcer", "op": 0, "duration": 3.0}
 
 pyserial の `Serial` をそのまま渡せます。`io.StringIO` のような文字列のストリームも渡せます。命令は UTF-8 のバイト列で書き、文字列のストリームには文字列で書きます。`timeout=0` では、改行がまだ届いていない途中の行が読めることがあります。`SerialOperandum` はその途中の分を取っておき、残りが届いてから 1 行として読むので、2 回の poll に分かれた反応も失われません。
 
+セッションの途中でポートが失敗すると、`drive` と `drive_device` は `DeviceDisconnected` (`OSError` の一種。`experiment_io` から import できます) で止まります。`operation` は `"read"` か `"write"`、`__cause__` はポートが出した元の例外です。再接続はしません。ポートが開いたまま何も送ってこないときは例外になりません。被験体が反応しないときと見分けが付かないためです。セッションの上限は `max_duration` で決めてください。
+
 ```python
 # requires pyserial and a device on the port
 from experiment_io.hw.backends.serial import SerialOperandum, SerialReinforcer, open_serial
