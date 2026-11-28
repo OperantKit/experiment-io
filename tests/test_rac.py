@@ -294,6 +294,113 @@ def test_concurrent_vi_vi_response_ratio_tracks_reinforcer_ratio() -> None:
     assert abs(my - mx) < 0.1  # no bias with b = 1
 
 
+def test_stay_zero_keeps_the_output_of_independent_choices() -> None:
+    # Recorded from RaCSubject before ``stay`` existed: with stay = 0 (the
+    # default) every response is still chosen independently, and the
+    # random draws are the same, so the output does not change.
+    expected_ops = "000100001000001111000000111010101000101100000001000100100000"
+    expected_delays = [0.277801, 0.47223, 1.004591, 0.01355, 0.306904, 5.557202, 1.850944, 1.041712]
+    for kwargs in ({}, {"stay": 0.0}):
+        s = RaCSubject(
+            session_s=600.0,
+            initial_rate_per_min=30.0,
+            history_t=(240.0,) * 3,
+            history_alt=(60.0,) * 3,
+            seed=3,
+            **kwargs,  # type: ignore[arg-type]
+        )
+        ops, delays = [], []
+        for i in range(60):
+            op, delay = s.next_event()
+            ops.append(op)
+            delays.append(delay)
+            if i % 5 == 0:
+                s.freeze_for_reinforcer(4.0)
+        assert "".join(map(str, ops)) == expected_ops
+        assert delays[:8] == pytest.approx(expected_delays, abs=1e-6)
+        assert sum(delays) == pytest.approx(74.859691, abs=1e-6)
+        assert s.rates == pytest.approx((45.6058597560595, 13.378543461894617))
+
+
+@pytest.mark.parametrize("stay", [-0.1, 1.0])
+def test_rac_subject_rejects_invalid_stay(stay: float) -> None:
+    with pytest.raises(ValueError):
+        RaCSubject(session_s=600.0, initial_rate_per_min=30.0, stay=stay)
+
+
+def test_stay_lowers_switching_but_keeps_the_response_share() -> None:
+    history = {"history_t": (240.0,) * 3, "history_alt": (60.0,) * 3}
+
+    def run(stay: float) -> tuple[float, float]:
+        s = RaCSubject(
+            session_s=1e9, initial_rate_per_min=30.0, update_s=1e9, stay=stay, seed=5, **history
+        )
+        ops = [s.next_event()[0] for _ in range(20_000)]
+        switches = sum(a != b for a, b in zip(ops, ops[1:], strict=False)) / len(ops)
+        return switches, ops.count(0) / len(ops)
+
+    switch_0, share_0 = run(0.0)
+    switch_8, share_8 = run(0.8)
+    b_t, b_alt = RaCSubject(session_s=1e9, initial_rate_per_min=30.0, **history).rates
+    assert switch_8 < 0.3 * switch_0
+    assert share_0 == pytest.approx(b_t / (b_t + b_alt), abs=0.02)
+    assert share_8 == pytest.approx(b_t / (b_t + b_alt), abs=0.03)
+
+
+def _concurrent_vi_vi_cod(
+    subject: RaCSubject,
+    vi_s: tuple[float, float],
+    *,
+    cod_s: float,
+    sessions: int,
+    reinforcers_per_session: int = 60,
+    reinforcer_s: float = 4.0,
+    seed: int = 0,
+) -> list[list[int]]:
+    """Conc VI VI with a changeover delay; sessions end after a fixed number of reinforcers.
+
+    A response is reinforced only when its key's interval has elapsed and at
+    least ``cod_s`` has passed since the last changeover to that key.
+    Returns the reinforcers on each key in each session.
+    """
+    rng = random.Random(20_000 + seed)
+    now = 0.0
+    out = []
+    for _ in range(sessions):
+        schedules = [_VI(vi_s[0], rng, now), _VI(vi_s[1], rng, now)]
+        counts = [0, 0]
+        last: int | None = None
+        cod_until = now
+        while sum(counts) < reinforcers_per_session:
+            op, delay = subject.next_event()
+            now += delay
+            if op != last:
+                if last is not None:
+                    cod_until = now + cod_s
+                last = op
+            if now >= cod_until and schedules[op].respond(now):
+                counts[op] += 1
+                subject.freeze_for_reinforcer(reinforcer_s)
+                now += reinforcer_s
+        out.append(counts)
+    return out
+
+
+def test_stay_keeps_the_lean_key_reinforced_under_a_changeover_delay() -> None:
+    # Conc VI 108 s VI 540 s with COD 1.5 s, one new subject run for ten
+    # sessions. Choosing every response independently (stay = 0) switches
+    # keys so often that runs on the lean key rarely outlast the COD, and
+    # its reinforcers die out; with stay = 0.5 they do not.
+    def lean(stay: float, seed: int) -> list[int]:
+        subject = RaCSubject(session_s=600.0, initial_rate_per_min=30.0, stay=stay, seed=seed)
+        rows = _concurrent_vi_vi_cod(subject, (108.0, 540.0), cod_s=1.5, sessions=10, seed=seed)
+        return [r[1] for r in rows]
+
+    for seed in range(3):
+        assert sum(lean(0.5, seed)[-5:]) > 0
+    assert sum(sum(lean(0.0, seed)[-5:]) for seed in range(3)) == 0
+
+
 def test_rac_subject_drives_multi_virtual_operandum() -> None:
     clock = ManualClock()
     children = MultiVirtualOperandum(

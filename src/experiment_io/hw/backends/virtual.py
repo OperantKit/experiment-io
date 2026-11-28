@@ -538,8 +538,23 @@ class RaCSubject:
     additions not in the source, needed to run it as a subject:
 
     - Responses form a Poisson process at ``(B_T + B_Alt) / 60`` per
-      second; each response is the target with probability
-      ``B_T / (B_T + B_Alt)``.
+      second. Before each response the subject stays on the operandum of
+      its previous response with probability ``stay``; otherwise the
+      response is the target with probability ``B_T / (B_T + B_Alt)``
+      (possibly the previous operandum). As in ``MatchingSubject``, the
+      stay bias lowers the switching rate but leaves the long-run response
+      share equal to ``B_T / (B_T + B_Alt)``. With the default
+      ``stay = 0`` successive responses are independent and the output is
+      the same as without the argument.
+    - With ``stay = 0`` and a changeover delay (COD) on a concurrent
+      schedule, the lean key's reinforcers die out: switching after almost
+      every response, the subject seldom stays on the lean key past the
+      COD. On Conc VI 108 s VI 540 s with a 1.5-s COD (60 reinforcers and
+      4-s reinforcers per session), a new subject run for ten sessions
+      obtained a median of 3.5, 0.5, 0, 0 and 0 lean-key reinforcers in
+      sessions 1, 2, 3, 5 and 10 (seeds 0-9; 10 per session would match
+      the programmed rates), against 9, 6, 7, 8 and 8 with ``stay = 0.5``.
+      Use ``stay > 0`` for concurrent schedules with a COD.
     - The subject counts its own time (the delays it returns plus the
       reinforcer durations) and closes a session every ``session_s``
       seconds, adding that session's obtained reinforcement rates
@@ -598,8 +613,11 @@ class RaCSubject:
         dm: float | None = None,
         history_t: tuple[float, ...] = (),
         history_alt: tuple[float, ...] = (),
+        stay: float = 0.0,
         seed: int = 0,
     ) -> None:
+        if not 0 <= stay < 1:
+            raise ValueError(f"stay must be in [0, 1), got {stay}")
         if session_s <= 0:
             raise ValueError(f"session_s must be > 0, got {session_s}")
         if initial_rate_per_min <= 0:
@@ -635,6 +653,8 @@ class RaCSubject:
         self.k = k
         self.a = a
         self.b = b
+        self.stay = stay
+        self._previous: int | None = None  # operandum of the previous response
         self._history = ([float(r) for r in history_t], [float(r) for r in history_alt])
         self._rng = random.Random(seed)
         self._t = 0.0  # time within the current session
@@ -722,7 +742,12 @@ class RaCSubject:
                     break
             waited += gap
             self._on_boundary()
-        operandum = 0 if self._rng.random() * (b_t + b_alt) < b_t else 1
+        # With stay = 0 no extra number is drawn, so the output is unchanged.
+        if self.stay > 0 and self._previous is not None and self._rng.random() < self.stay:
+            operandum = self._previous
+        else:
+            operandum = 0 if self._rng.random() * (b_t + b_alt) < b_t else 1
+        self._previous = operandum
         self._last = operandum
         return operandum, waited
 
