@@ -13,22 +13,20 @@ AI のコーディングエージェント向けの案内は [AGENTS.md](AGENTS.
 ## インストール
 
 
-Python 3.11 以上が必要です。experiment-io はまだ PyPI に登録されていません。依存するパッケージが無いので、GitHub からそのまま入ります。
+Python 3.11 以上が必要です。PyPI から入れます。配布名は `operantkit-experiment-io`、import 名は `experiment_io` です。依存するパッケージはありません。
 
 ```bash
-pip install git+https://github.com/OperantKit/experiment-io
+pip install operantkit-experiment-io
 pip install pyserial     # 任意: 実際のシリアルポートを開くときだけ
 ```
 
-下の例ではセッションも必要です。セッションは session-runner とその下のパッケージが提供します。これらも一緒に GitHub から入れます。
+下の例ではセッションも必要です。セッションは session-runner とその下のパッケージが提供します。これも入れます。
 
 ```bash
-# PyPI に公開されるまでは、OperantKit の依存と一緒に GitHub から入れる。
-G=git+https://github.com/OperantKit
-pip install $G/contingency-dsl-py $G/contingency-py $G/session-recorder $G/experiment-core $G/session-runner
+pip install operantkit-session-runner
 ```
 
-依存は pip が解決するので、`pip check` は何も報告しません。OperantKit 以外のパッケージは要りません。
+OperantKit 以外のパッケージは要りません。
 
 ## 例
 
@@ -167,7 +165,7 @@ device -> host   {"kind": "loaded", "firmware": "..."}   {"kind": "error", "code
 
 ## 制限
 
-- まだ PyPI に登録されておらず、API は変わることがあります。
+- API は変わることがあります。
 - ファームウェアは配布していません。シリアルの装置は上の JSON の行を話す必要があり、そのプログラムは自分で書きます。
 - [contingency-rs](https://github.com/OperantKit/contingency-rs) の `contingency-hil` は TCP のサーバで、メッセージの形式も違うため、`HilBridge` からはそのままでは動かせません。`binary=` も `OPERANTKIT_HIL_BINARY` も無いとき、`HilBridge` は組み込みの相対パスを使いますが、contingency-rs はそこにプログラムを作りません。
 - 実時間の時計では、`drive` は `time.sleep` で待ち、既定で 1 ミリ秒ごとに読みます (`poll_interval`)。ハードウェアでの時間の精度は測っていません。
@@ -179,9 +177,7 @@ device -> host   {"kind": "loaded", "firmware": "..."}   {"kind": "error", "code
 ```bash
 git clone https://github.com/OperantKit/experiment-io && cd experiment-io
 python -m venv .venv
-G=git+https://github.com/OperantKit
-.venv/bin/python -m pip install --no-deps $G/contingency-dsl-py $G/contingency-py $G/session-recorder $G/experiment-core $G/session-runner -e .
-.venv/bin/python -m pip install pytest pytest-cov hypothesis
+.venv/bin/python -m pip install -e ".[test]"
 .venv/bin/pytest
 ```
 

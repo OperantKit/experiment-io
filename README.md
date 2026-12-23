@@ -13,22 +13,20 @@ Notes for AI coding agents are in [AGENTS.md](AGENTS.md).
 ## Installation
 
 
-Python 3.11 or newer. experiment-io is not on PyPI yet. It has no dependencies of its own and installs directly from GitHub:
+Python 3.11 or newer. Install from PyPI. The distribution is named `operantkit-experiment-io`; the import name is `experiment_io`. It has no dependencies of its own:
 
 ```bash
-pip install git+https://github.com/OperantKit/experiment-io
+pip install operantkit-experiment-io
 pip install pyserial     # optional: only to open a real serial port
 ```
 
-The example below also needs a session, which comes from session-runner and the packages under it. Install them from GitHub together:
+The example below also needs a session, which comes from session-runner and the packages under it. Install it as well:
 
 ```bash
-# Until the PyPI release, install from GitHub together with its OperantKit dependencies.
-G=git+https://github.com/OperantKit
-pip install $G/contingency-dsl-py $G/contingency-py $G/session-recorder $G/experiment-core $G/session-runner
+pip install operantkit-session-runner
 ```
 
-pip resolves the dependencies between them, and `pip check` reports nothing. No third-party packages are needed.
+No third-party packages are needed.
 
 ## Example
 
@@ -167,7 +165,7 @@ device -> host   {"kind": "loaded", "firmware": "..."}   {"kind": "error", "code
 
 ## Limitations
 
-- Not on PyPI yet, and the API can still change.
+- The API can still change.
 - No firmware is distributed. A serial device has to speak the JSON lines above; you write that program yourself.
 - The `contingency-hil` program of [contingency-rs](https://github.com/OperantKit/contingency-rs) is a TCP server with a different message format, so `HilBridge` cannot drive it as is. Without `binary=` or `OPERANTKIT_HIL_BINARY`, `HilBridge` falls back to a built-in relative path that contingency-rs does not build.
 - With a real clock, `drive` waits with `time.sleep` and polls every 1 ms by default (`poll_interval`). Hardware timing has not been measured.
@@ -179,9 +177,7 @@ device -> host   {"kind": "loaded", "firmware": "..."}   {"kind": "error", "code
 ```bash
 git clone https://github.com/OperantKit/experiment-io && cd experiment-io
 python -m venv .venv
-G=git+https://github.com/OperantKit
-.venv/bin/python -m pip install --no-deps $G/contingency-dsl-py $G/contingency-py $G/session-recorder $G/experiment-core $G/session-runner -e .
-.venv/bin/python -m pip install pytest pytest-cov hypothesis
+.venv/bin/python -m pip install -e ".[test]"
 .venv/bin/pytest
 ```
 
