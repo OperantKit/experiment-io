@@ -11,7 +11,7 @@ from __future__ import annotations
 from importlib.metadata import PackageNotFoundError, version
 
 try:
-    __version__ = version("experiment-io")
+    __version__ = version("operantkit-experiment-io")
 except PackageNotFoundError:  # pragma: no cover - fallback when not installed
     __version__ = "0.0.0+unknown"
 

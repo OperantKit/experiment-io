@@ -10,7 +10,7 @@ experiment-io has no dependencies of its own; the last `pip install` adds the se
 
 ```bash
 pip install git+https://github.com/OperantKit/experiment-io
-pip install 'experiment-io[hw-serial] @ git+https://github.com/OperantKit/experiment-io'   # optional pyserial for real serial ports
+pip install 'operantkit-experiment-io[hw-serial] @ git+https://github.com/OperantKit/experiment-io'   # optional pyserial for real serial ports
 # Until the PyPI release, install from GitHub together with its OperantKit dependencies.
 G=git+https://github.com/OperantKit
 pip install $G/contingency-dsl-py $G/contingency-py $G/session-recorder $G/experiment-core $G/session-runner

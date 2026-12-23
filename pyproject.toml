@@ -3,7 +3,7 @@ requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
 
 [project]
-name = "experiment-io"
+name = "operantkit-experiment-io"
 dynamic = ["version"]
 description = "Hardware abstraction layer for OperantKit experiment runtime."
 readme = "README.md"
@@ -37,10 +37,10 @@ test = [
   "pytest>=8",
   "pytest-cov",
   "hypothesis>=6",
-  "session-runner>=0.1.1,<0.2",
+  "operantkit-session-runner>=0.1.1,<0.2",
 ]
 dev = [
-  "experiment-io[test]",
+  "operantkit-experiment-io[test]",
   "mypy>=1.10",
   "ruff>=0.5",
 ]
