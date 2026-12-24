@@ -102,7 +102,7 @@ When the port fails during a session, `drive` goes on if the devices were given 
 
 `on_connection` is called with a `PortDisconnected`, `PortReconnected` or `ReinforcerUndelivered` (importable from `experiment_io`) each time, so that you can write them to your record; `drive` itself only logs a warning when `reopen` fails. A port that is only written to is found to be gone at the next command, not before.
 
-Without `reopen`, `drive` stops with `DeviceDisconnected` (an `OSError`, importable from `experiment_io`), whose `operation` is `"read"` or `"write"` and whose `__cause__` is the port's own error. `drive_device` always does; it does not reconnect. In both cases a port that stays open and silent is not taken for a failure, because silence is also what a subject that does not respond looks like, so bound the session with `max_duration`.
+Without `reopen`, `drive` stops with `DeviceDisconnected` (an `OSError`, importable from `experiment_io`), whose `operation` is `"read"` or `"write"` and whose `__cause__` is the port's own error. `drive_device` behaves the same way without its own `reopen` (see [Decision on the device](#decision-on-the-device)). In both cases a port that stays open and silent is not taken for a failure, because silence is also what a subject that does not respond looks like, so bound the session with `max_duration`.
 
 ```python
 # requires pyserial and a device on the port
@@ -171,6 +171,16 @@ device -> host   {"kind": "loaded", "firmware": "..."}   {"kind": "error", "code
 ```
 
 `drive_device` takes the schedule as a `{type, params}` spec (the conformance fixture form) and checks it before the port is opened: only the atomic schedules in `SUPPORTED_ON_DEVICE` pass, and the random ones (`SEEDED_ON_DEVICE`) need a `seed`. A refused schedule raises `DeviceUnsupportedError` with a message that ends in how to run it on the host instead. Session time is the device clock: `on_start(session_start, firmware)` receives the `ts` of `started`, and `on_event` receives each response and reinforcer edge with the device's `ts`. An `error` in answer to `load` raises `DeviceUnsupportedError` and one in answer to `start` raises `OSError`, both with the device's `code` and `msg`. An `error` during the session does not stop it: the returned `DeviceRun` counts them in `n_errors` and keeps the first one's `code` and `msg` in `first_error`. Turning an expression into a spec and writing a log are left to the caller.
+
+Only the number of reinforcers and `max_duration` end the session. What else happens is passed to `on_status` as a `DeviceStatus`:
+
+- **The port fails** (`disconnected`, `reconnected`). With `reopen`, `drive_device` opens the port again as `drive` does, and then only reads: it does not send `load`, `start` or `stop`. It asks for the `report`, because the device may have reached the number of reinforcers and stopped in the meantime; if so, the session ends. Without `reopen`, or before the device has answered `started`, it raises `DeviceDisconnected`.
+- **The device stops early** (`stopped`) or restarts. `drive_device` keeps listening and does not load the schedule again. When somebody starts the device, its events go on in the same session (`started`), and the reinforcers of all its runs are added up.
+- **The first line after an outage or a restart** (`resumed`). It says whether the device's clock started again and how many lines were lost; either is `None` when it cannot be told.
+
+Session time never goes back. If the device's clock started again, session time goes on by the host's clock up to the first line, and from there by the device's clock plus a constant; `device_time` keeps the device's own value. Lines that the device kept during an outage get the time of the reconnection as `ts`.
+
+`DeviceRun.n_reinforcers` counts the recorded reinforcers, and `reinforcers_exact` is false when the device may have delivered more. The end during an outage is recognized from `n` in the `report`. A device that leaves some reinforcers out of `n` (the Teensy firmware of contingency-bench stops counting at 2,000 and leaves out those that no response preceded, as under FT) can finish during an outage without being noticed, so give `max_duration`.
 
 ## Limitations
 

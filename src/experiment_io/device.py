@@ -14,13 +14,13 @@ params}`` in the conformance fixture form, ``reinforcer: {op, duration}``,
 seq}``, ``response``, ``reinforcer_start``, ``reinforcer_end``,
 ``stopped``, ``report`` and ``outcome``. Session time is the device clock:
 ``session_start`` is the ``ts`` of ``started`` and every event carries the
-device's ``ts``. A log of such a run says ``clock_type = "device"`` and
+device's time. A log of such a run says ``clock_type = "device"`` and
 ``decision = "device"``; :func:`check_decision_clock` refuses a pair that
 does not belong together.
 
 This module knows the wire format only. Turning a schedule expression into
 a ``{type, params}`` spec, and writing the events to a log, are the
-caller's (``on_start`` / ``on_event``).
+caller's (``on_start`` / ``on_event`` / ``on_status``).
 """
 
 from __future__ import annotations
@@ -31,6 +31,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from .connection import ConnectionEvent, Connections, PortDisconnected, PortReconnected
+from .connection import close_quietly as _close_quietly
+from .device_session import EVENT_KINDS, DeviceEvent, DeviceSession, DeviceStatus
 from .errors import DeviceDisconnected, raise_port_error
 
 __all__ = [
@@ -40,6 +43,7 @@ __all__ = [
     "SUPPORTED_ON_DEVICE",
     "DeviceEvent",
     "DeviceRun",
+    "DeviceStatus",
     "DeviceUnsupportedError",
     "ProbeResult",
     "check_decision_clock",
@@ -52,7 +56,6 @@ DECISIONS = ("host", "device")
 DEVICE_CLOCK_TYPE = "device"
 SUPPORTED_ON_DEVICE = ("CRF", "EXT", "FR", "VR", "RR", "FI", "VI", "RI", "FT", "VT", "RT")
 SEEDED_ON_DEVICE = ("VR", "RR", "VI", "RI", "VT", "RT")
-EVENT_KINDS = ("response", "reinforcer_start", "reinforcer_end")
 _REPLY_TIMEOUT_S = 2.0
 _POLL_S = 0.001
 _SETTLE_S = 0.2
@@ -180,27 +183,16 @@ def _load(port: Port, clock: Clock, label: str, command: dict[str, Any]) -> dict
 
 
 @dataclass(frozen=True)
-class DeviceEvent:
-    """One ``response`` / ``reinforcer_start`` / ``reinforcer_end`` from the device.
-
-    ``ts`` is on the device clock. ``index`` counts from 1: the n-th
-    response, or the n-th reinforcer for both its start and its end.
-    """
-
-    kind: str
-    ts: float
-    index: int
-    op: int = 0
-    seq: int | None = None
-
-
-@dataclass(frozen=True)
 class DeviceRun:
-    """Outcome of one run decided on the device.
+    """Outcome of one session decided on the device.
 
-    ``n_errors`` counts the ``error`` lines read between ``started`` and the
-    end of the session, and ``first_error`` is the ``code`` and ``msg`` of the
-    first one (``None`` when there was none). An error does not end the run.
+    ``n_reinforcers`` and ``n_responses`` are what was recorded.
+    ``reinforcers_exact`` is false when the device may have delivered more,
+    because lines were lost or the port was gone. ``device`` is the device's
+    last report, or ``None`` when it could not be fetched. ``n_errors``
+    counts the ``error`` lines read between ``started`` and the end of the
+    session, and ``first_error`` is the ``code`` and ``msg`` of the first one
+    (``None`` when there was none). An error does not end the session.
     """
 
     label: str
@@ -218,6 +210,48 @@ class DeviceRun:
     device: dict[str, Any] | None = None
     n_errors: int = 0
     first_error: dict[str, Any] | None = None
+    reinforcers_exact: bool = True
+    outages: int = 0
+
+
+class _DevicePort:
+    """The port of a device, which can be replaced when it fails.
+
+    Reads return whole lines: a port opened without a timeout hands over
+    what has arrived so far.
+    """
+
+    def __init__(self, stream: Port, reopen: Callable[[], Port] | None) -> None:
+        self.stream = stream
+        self.reopen = reopen
+        self._partial = b""
+
+    def reconnect(self, stream: Port) -> None:
+        self.stream = stream
+        self._partial = b""
+
+    def readline(self) -> bytes:
+        chunk = self.stream.readline()
+        self._partial += chunk if isinstance(chunk, bytes) else str(chunk).encode()
+        if not self._partial.endswith(b"\n"):
+            return b""
+        line, self._partial = self._partial, b""
+        return line
+
+    def write(self, data: bytes) -> Any:
+        return self.stream.write(data)
+
+    def flush(self) -> None:
+        self.stream.flush()
+
+    def reset_input_buffer(self) -> None:
+        self._partial = b""
+        reset = getattr(self.stream, "reset_input_buffer", None)
+        if callable(reset):
+            reset()
+
+    def close(self) -> None:
+        self.stream.close()
 
 
 def drive_device(
@@ -232,6 +266,9 @@ def drive_device(
     max_duration: float = 600.0,
     report_timeout: float = 5.0,
     label: str | None = None,
+    reopen: Callable[[], Port] | None = None,
+    reconnect_interval: float = 0.5,
+    on_status: Callable[[DeviceStatus], None] | None = None,
 ) -> DeviceRun:
     """Load ``schedule`` on the device, run until ``reinforcers``, and fetch its report.
 
@@ -242,10 +279,21 @@ def drive_device(
     counted in the result and do not stop it.
     ``on_start(session_start, firmware)`` runs once the device has started,
     before any event; ``on_event`` receives each response and reinforcer
-    edge in order. Raises :class:`DeviceUnsupportedError` before anything
-    starts when the device cannot decide the schedule, and
-    :class:`experiment_io.DeviceDisconnected` when the port fails; the device
-    may then still be running the schedule on its own.
+    edge in order, and ``on_status`` what else happened (see
+    :class:`DeviceStatus`). Raises :class:`DeviceUnsupportedError` before
+    anything starts when the device cannot decide the schedule.
+
+    Only the number of reinforcers and ``max_duration`` (host clock) end the
+    session. A device that stops earlier, or restarts, is listened to until
+    somebody starts it again; it is never sent ``load`` or ``start`` a second
+    time, and the reinforcers of all its runs are added up.
+
+    When the port fails after the start, ``reopen`` is called every
+    ``reconnect_interval`` seconds, in a thread and without a limit, until it
+    returns the port again. The device is then asked for its report, because
+    it may have reached the number and stopped in the meantime. Without
+    ``reopen``, and before the start, :class:`experiment_io.DeviceDisconnected`
+    is raised; the device may then still be running the schedule on its own.
     """
     if reinforcers < 1:
         raise ValueError("reinforcers must be >= 1")
@@ -254,8 +302,9 @@ def drive_device(
     check_decision_clock("device", DEVICE_CLOCK_TYPE)
     clock = clock or time.monotonic
 
-    port = open_port()
-    disconnected = False
+    port = _DevicePort(open_port(), reopen)
+    failed = False
+    loop: _Loop | None = None
     try:
         _quiet(port, clock)
         loaded = _load(
@@ -279,82 +328,163 @@ def drive_device(
         if started["kind"] == "error":
             raise OSError(f"the device refused start ({_error_text(started)})")
         session_start = float(started["ts"])
-        last_seq = int(started.get("seq", 0))
         if on_start is not None:
             on_start(session_start, firmware)
 
-        n_resp = n_sr = gaps = n_errors = 0
-        first_error: dict[str, Any] | None = None
-        lags: list[float] = []
-        stopped = False
-        deadline = host_start + max_duration
-        while clock() < deadline:
-            data = _read_json(port)
-            if data is None:
-                _wait(clock, _POLL_S)
-                continue
-            kind = data.get("kind")
-            seq = data.get("seq")
-            if isinstance(seq, int):
-                gaps += max(0, seq - last_seq - 1)
-                last_seq = seq
-            if kind == "stopped":
-                stopped = True
-                break
-            if kind == "error":
-                n_errors += 1
-                if first_error is None:
-                    first_error = {"code": data.get("code"), "msg": data.get("msg")}
-                continue
-            if kind not in EVENT_KINDS:
-                continue
-            ts = float(data["ts"])
-            if kind == "response":
-                n_resp += 1
-                index = n_resp
-                lags.append(round((clock() - host_start - (ts - session_start)) * 1e3, 3))
-            elif kind == "reinforcer_start":
-                n_sr += 1
-                index = n_sr
-            else:
-                index = n_sr
-            if on_event is not None:
-                event_seq = seq if isinstance(seq, int) else None
-                op = int(data.get("op", 0))
-                on_event(DeviceEvent(kind=kind, ts=ts, index=index, op=op, seq=event_seq))
-            if kind == "reinforcer_end" and n_sr >= reinforcers:
-                _send(port, {"cmd": "stop"})  # the device stops itself too
+        session = DeviceSession(
+            target=reinforcers,
+            session_start=session_start,
+            seq=int(started.get("seq", 0)),
+            now=host_start,
+            on_event=on_event,
+            on_status=on_status,
+        )
+        loop = _Loop(port, clock, session, reconnect_interval, report_timeout)
+        loop.run(host_start + max_duration)
         elapsed = clock() - host_start
-        if not stopped:
-            _send(port, {"cmd": "stop"})
-        _send(port, {"cmd": "report"})
-        report = _await(port, clock, {"report"}, report_timeout)
+        session.finish(clock())
+        report = loop.last_report()
     except DeviceDisconnected:
-        disconnected = True
+        failed = True
         raise
     finally:
-        try:
+        if loop is not None:
+            loop.connections.abandon()
+        if loop is not None and loop.connections.is_down(port):
+            pass  # closed before the first attempt to reopen it
+        elif failed or reopen is not None:
+            _close_quietly(port)  # the session, or its error, is what to report
+        else:
             port.close()
-        except OSError:
-            if not disconnected:  # the disconnect is the error to report
-                raise
 
     return DeviceRun(
         label=name,
         target_reinforcers=reinforcers,
         reinforcer_duration_s=reinforcer_duration,
-        finished=n_sr >= reinforcers,
-        n_reinforcers=n_sr,
-        n_responses=n_resp,
+        finished=session.reached,
+        n_reinforcers=session.n_reinforcers,
+        n_responses=session.n_responses,
         elapsed_s=round(elapsed, 3),
-        seq_gaps=gaps,
-        n_errors=n_errors,
-        first_error=first_error,
+        seq_gaps=session.seq_gaps,
         firmware=firmware,
         session_start=session_start,
-        host_minus_device_ms=lags,
+        host_minus_device_ms=session.lags_ms,
         device=report,
+        n_errors=loop.n_errors,
+        first_error=loop.first_error,
+        reinforcers_exact=session.exact,
+        outages=session.outages,
     )
+
+
+class _Loop:
+    """Read the device's lines from its start to the end of the session."""
+
+    def __init__(
+        self,
+        port: _DevicePort,
+        clock: Clock,
+        session: DeviceSession,
+        reconnect_interval: float,
+        report_timeout: float,
+    ) -> None:
+        self._port = port
+        self._clock = clock
+        self._session = session
+        self._report_timeout = report_timeout
+        self._ask_at: float | None = None  # when to ask for the report
+        self._stopped = False  # by the device, or told to
+        self._write_error: DeviceDisconnected | None = None
+        self.n_errors = 0
+        self.first_error: dict[str, Any] | None = None
+        self.connections = Connections(
+            [port], [], interval=reconnect_interval, notify=self._on_connection
+        )
+
+    def _on_connection(self, event: ConnectionEvent) -> None:
+        if isinstance(event, PortDisconnected):
+            self._session.disconnected(event.error, event.timestamp)
+            self._ask_at = None
+        elif isinstance(event, PortReconnected):
+            self._session.reconnected(event.timestamp, event.timestamp - event.disconnected_at)
+            self._ask_at = event.timestamp
+
+    def _command(self, name: str) -> None:
+        """Send ``name``; a failure is dealt with once what has arrived is read."""
+        try:
+            _send(self._port, {"cmd": name})
+        except DeviceDisconnected as exc:
+            if not self.connections.can_reopen(self._port):
+                raise
+            self._write_error = exc
+
+    def _read(self) -> dict[str, Any] | None:
+        try:
+            data = _read_json(self._port)
+            error = self._write_error if data is None else None
+        except DeviceDisconnected as exc:
+            if not self.connections.can_reopen(self._port):
+                raise
+            data, error = None, self._write_error or exc
+        if error is not None:
+            self._write_error = None
+            self.connections.lost(self._port, error, self._clock())
+        return data
+
+    def run(self, deadline: float) -> None:
+        session, clock = self._session, self._clock
+        while clock() < deadline:
+            self.connections.step(clock())
+            if self.connections.is_down(self._port):
+                if session.reached:
+                    return
+                _wait(clock, _POLL_S)
+                continue
+            if self._ask_at is not None and clock() >= self._ask_at:
+                self._ask_at = clock() + self._report_timeout
+                self._command("report")
+            data = self._read()
+            if data is None:
+                _wait(clock, _POLL_S)
+                continue
+            kind = data.get("kind")
+            if kind == "report":
+                self._ask_at = None
+                session.report(data)
+                if session.reached:
+                    return
+                continue
+            if kind == "error":
+                self.n_errors += 1
+                if self.first_error is None:
+                    self.first_error = {"code": data.get("code"), "msg": data.get("msg")}
+            session.handle(data, clock())
+            if kind in EVENT_KINDS or kind == "started":
+                self._ask_at = None
+                self._stopped = False
+            if kind == "stopped":
+                self._stopped = True
+                if session.reached:
+                    return
+                if not isinstance(data.get("n_reinforcers"), int):
+                    self._ask_at = clock()  # it may have delivered more than arrived
+            if kind == "reinforcer_end" and session.reached and not self._stopped:
+                self._command("stop")  # the device stops itself too
+                deadline = min(deadline, clock() + self._report_timeout)
+
+    def last_report(self) -> dict[str, Any] | None:
+        """Stop the device if it still runs and fetch its report."""
+        if self.connections.is_down(self._port):
+            return None
+        try:
+            if not self._stopped:
+                _send(self._port, {"cmd": "stop"})
+            _send(self._port, {"cmd": "report"})
+            return _await(self._port, self._clock, {"report"}, self._report_timeout)
+        except DeviceDisconnected:
+            if not self.connections.can_reopen(self._port):
+                raise
+            return None
 
 
 @dataclass(frozen=True)
