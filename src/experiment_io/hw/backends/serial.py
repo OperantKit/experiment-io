@@ -27,7 +27,11 @@ Host -> device (one JSON object per line)::
 
 A port that fails while it is read or written (pyserial raises
 ``SerialException``, an ``OSError``) raises
-:class:`experiment_io.DeviceDisconnected`.
+:class:`experiment_io.DeviceDisconnected`. Give the devices ``reopen``, a
+function that opens the port again and returns the new stream, and
+:func:`experiment_io.drive` goes on with the session and reopens the port
+instead of stopping. Devices on one stream are reopened together, with the
+first ``reopen`` found among them.
 
 Use :func:`open_serial` for the convenience case of attaching to a real
 ``/dev/tty*`` port via pyserial (lazy import — pyserial is optional).
@@ -38,9 +42,10 @@ from __future__ import annotations
 import io
 import json
 import logging
+from collections.abc import Callable
 from typing import Any, Protocol
 
-from ...errors import raise_port_error
+from ...errors import DeviceDisconnected, raise_port_error
 from ..protocols import ResponseSample
 
 logger = logging.getLogger(__name__)
@@ -55,10 +60,24 @@ class _LineStream(Protocol):
 class SerialOperandum:
     """Operandum that reads JSONL response events from a stream."""
 
-    def __init__(self, stream: _LineStream, operandum_index: int) -> None:
+    def __init__(
+        self,
+        stream: _LineStream,
+        operandum_index: int,
+        *,
+        reopen: Callable[[], _LineStream] | None = None,
+    ) -> None:
         self.stream = stream
         self.operandum_index = operandum_index
+        self.reopen = reopen
         self._partial: bytes | str = ""
+        self._failure: DeviceDisconnected | None = None
+
+    def reconnect(self, stream: _LineStream) -> None:
+        """Read from ``stream`` from now on; half a line from the old one is dropped."""
+        self.stream = stream
+        self._partial = ""
+        self._failure = None
 
     def _next_line(self) -> str | None:
         """Return the next complete line, or ``None`` when none is ready."""
@@ -86,9 +105,22 @@ class SerialOperandum:
             return chunk
 
     def poll(self) -> list[ResponseSample]:
+        """Return the responses that have arrived.
+
+        When the port fails after some were read, they are returned and the
+        next call raises the :class:`~experiment_io.DeviceDisconnected`.
+        """
+        if self._failure is not None:
+            raise self._failure
         samples: list[ResponseSample] = []
         while True:
-            line = self._next_line()
+            try:
+                line = self._next_line()
+            except DeviceDisconnected as exc:
+                if not samples:
+                    raise
+                self._failure = exc
+                break
             if line is None:
                 break
             line = line.strip()
@@ -131,9 +163,21 @@ class SerialOperandum:
 class SerialReinforcer:
     """Reinforcer that emits a JSONL command line per delivery."""
 
-    def __init__(self, stream: _LineStream, operandum_index: int) -> None:
+    def __init__(
+        self,
+        stream: _LineStream,
+        operandum_index: int,
+        *,
+        reopen: Callable[[], _LineStream] | None = None,
+    ) -> None:
         self.stream = stream
         self.operandum_index = operandum_index
+        self.reopen = reopen
+        self._text = isinstance(stream, io.TextIOBase)
+
+    def reconnect(self, stream: _LineStream) -> None:
+        """Write to ``stream`` from now on."""
+        self.stream = stream
         self._text = isinstance(stream, io.TextIOBase)
 
     def _write_line(self, line: str) -> None:

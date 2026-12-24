@@ -15,7 +15,8 @@ class DeviceDisconnected(OSError):  # noqa: N818 - states what happened
     ``operation`` says which: ``"read"`` while waiting for the device's
     lines, or ``"write"`` while sending a command, in which case that
     command may not have reached the device. The error the port raised is
-    kept as ``__cause__``.
+    kept as ``__cause__``. :func:`experiment_io.drive` handles this error
+    itself for devices that were given a ``reopen`` function.
 
     A port that only stays silent raises nothing: on the host-decided wire
     format silence is also what a subject that does not respond looks like.

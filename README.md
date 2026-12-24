@@ -98,15 +98,22 @@ host -> device   {"cmd": "reinforcer", "op": 0, "duration": 3.0}
 
 A pyserial `Serial` can be passed as is, and so can a text stream such as `io.StringIO`. Commands are written as UTF-8 bytes, or as text when the stream is a text stream. With `timeout=0` a read can return a line whose newline has not arrived yet; `SerialOperandum` keeps that part and reads the line once the rest arrives, so a response split across two polls is not lost.
 
-When the port fails during a session, `drive` and `drive_device` stop with `DeviceDisconnected` (an `OSError`, importable from `experiment_io`), whose `operation` is `"read"` or `"write"` and whose `__cause__` is the port's own error; they do not reconnect. A port that stays open and silent raises nothing, because silence is also what a subject that does not respond looks like, so bound the session with `max_duration`.
+When the port fails during a session, `drive` goes on if the devices were given `reopen`, a function that opens the port again and returns the new stream. The session clock, the time-based schedules, the end conditions and the devices on other ports keep running. `drive` closes the failed port and calls `reopen` in a thread, every 0.5 s (`reconnect_interval`) and without a limit, until it succeeds; any exception from `reopen` means "not yet". Responses that arrived before the failure are recorded. Responses made while the port is gone are not, unless the device keeps them and sends them later, in which case they get the session time at which they arrive. A reinforcer command that could not be sent is not sent later, and the session counts that reinforcer as usual.
+
+`on_connection` is called with a `PortDisconnected`, `PortReconnected` or `ReinforcerUndelivered` (importable from `experiment_io`) each time, so that you can write them to your record; `drive` itself only logs a warning when `reopen` fails. A port that is only written to is found to be gone at the next command, not before.
+
+Without `reopen`, `drive` stops with `DeviceDisconnected` (an `OSError`, importable from `experiment_io`), whose `operation` is `"read"` or `"write"` and whose `__cause__` is the port's own error. `drive_device` always does; it does not reconnect. In both cases a port that stays open and silent is not taken for a failure, because silence is also what a subject that does not respond looks like, so bound the session with `max_duration`.
 
 ```python
 # requires pyserial and a device on the port
 from experiment_io.hw.backends.serial import SerialOperandum, SerialReinforcer, open_serial
 
-port = open_serial("/dev/ttyACM0")  # pyserial Serial, timeout=0
-lever = SerialOperandum(port, operandum_index=0)
-feeder = SerialReinforcer(port, operandum_index=0)
+def reopen():
+    return open_serial("/dev/ttyACM0")  # pyserial Serial, timeout=0
+
+port = reopen()
+lever = SerialOperandum(port, operandum_index=0, reopen=reopen)
+feeder = SerialReinforcer(port, operandum_index=0, reopen=reopen)
 ```
 
 HIL program, one JSON object per line on its standard input and output:

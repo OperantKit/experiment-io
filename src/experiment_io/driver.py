@@ -21,12 +21,14 @@ import dependency on ``session-runner``.
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import time
 from collections import deque
 from collections.abc import Callable, Sequence
 from typing import Protocol, runtime_checkable
 
+from .connection import ConnectionEvent, Connections, close_quietly
 from .errors import DeviceDisconnected
 from .hw import Operandum, Reinforcer, ResponseSample
 
@@ -64,6 +66,8 @@ def drive(
     max_steps: int = 5_000,
     poll_interval: float = 0.001,
     on_response: Callable[[ResponseSample, float], None] | None = None,
+    on_connection: Callable[[ConnectionEvent], None] | None = None,
+    reconnect_interval: float = 0.5,
 ) -> None:
     """Drive ``driver`` from HAL devices until the session finishes.
 
@@ -107,8 +111,20 @@ def drive(
     :class:`SessionDriverLike` are called as before. Virtual operanda
     advance ``clock`` themselves, so for them the two times are equal.
 
-    When the port to a device fails, the
-    :class:`~experiment_io.errors.DeviceDisconnected` raised by its backend
+    When the port to a device fails and the device was given a ``reopen``
+    function (:class:`~experiment_io.hw.backends.serial.SerialOperandum`
+    and :class:`~experiment_io.hw.backends.serial.SerialReinforcer` take
+    one), the session goes on: ``clock``, :meth:`driver.handle_tick`, the
+    end conditions and the devices on other ports are not affected. The
+    port is closed and ``reopen`` is called in a thread, every
+    ``reconnect_interval`` seconds and without a limit, until it returns a
+    new stream; an exception from it means "not yet". A reinforcer command
+    that could not be sent is not sent later, and the driver goes through
+    that reinforcement as usual. ``on_connection`` is told of each of these.
+    Responses that arrived before the failure are handed to the driver.
+
+    Without ``reopen``, the
+    :class:`~experiment_io.errors.DeviceDisconnected` raised by the backend
     ends the loop; the devices are closed as on any other exit, and an
     ``OSError`` from closing them does not replace it.
 
@@ -137,6 +153,15 @@ def drive(
     on_response:
         Optional callable receiving each routed sample and the session
         time it was handed over with (for recording the device's time).
+    on_connection:
+        Optional callable receiving a
+        :class:`~experiment_io.connection.PortDisconnected`,
+        :class:`~experiment_io.connection.PortReconnected` or
+        :class:`~experiment_io.connection.ReinforcerUndelivered` when it
+        happens, in the thread that runs ``drive``.
+    reconnect_interval:
+        Least time in seconds of ``clock`` between two calls of ``reopen``
+        for one port.
     """
     if not operanda:
         raise ValueError("drive requires at least one operandum")
@@ -150,6 +175,45 @@ def drive(
     get_last_op = _resolve_last_op_getter(driver, last_reinforced_operandum)
     respond = _responder(driver, is_concurrent_resolved)
     has_virtual = _has_virtual_subjects(operanda)
+    connections = Connections(
+        operanda, reinforcers, interval=reconnect_interval, notify=on_connection
+    )
+
+    def hand_over(samples: Sequence[ResponseSample]) -> None:
+        for sample in samples:
+            now = clock()
+            respond(sample, now)
+            if on_response is not None:
+                on_response(sample, now)
+
+    def poll(op: Operandum) -> Sequence[ResponseSample]:
+        if connections.is_down(op):
+            return ()
+        try:
+            return op.poll()
+        except DeviceDisconnected as exc:
+            if not connections.can_reopen(op):
+                raise
+            connections.lost(op, exc, clock())
+            return ()
+
+    def deliver(index: int) -> None:
+        reinforcer = reinforcers[index]
+        if connections.is_down(reinforcer):
+            connections.undelivered(index, clock(), attempted=False)
+            return
+        try:
+            reinforcer.deliver(reinforcer_duration)
+        except DeviceDisconnected as exc:
+            if not connections.can_reopen(reinforcer):
+                raise
+            # Responses already received go with the old port; read them first.
+            for i in connections.operanda_with(reinforcer):
+                with contextlib.suppress(OSError):
+                    hand_over(operanda[i].poll())
+            now = clock()
+            connections.lost(reinforcer, exc, now)
+            connections.undelivered(index, now, attempted=True)
 
     disconnected = False
     try:
@@ -161,17 +225,27 @@ def drive(
             steps += 1
             if max_duration is not None and (clock() - session_start) >= max_duration:
                 break
+            connections.step(clock())
 
             if driver.is_reinforcing:
-                op_idx = get_last_op() or 0
-                reinforcers[op_idx].deliver(reinforcer_duration)
+                deliver(get_last_op() or 0)
                 if has_virtual:
                     _advance(clock, reinforcer_duration)
                     _freeze_virtual_subjects(operanda, reinforcer_duration)
                 else:
-                    _read_during_access(
-                        operanda, respond, clock, on_response, reinforcer_duration, poll_interval
-                    )
+                    deadline = clock() + reinforcer_duration
+                    while True:
+                        # The driver is reinforcing, so it records these responses
+                        # without counting them toward the schedule. The last round
+                        # is at the end of access, so that nothing that arrived
+                        # during access is handed over after end_reinforcement.
+                        connections.step(clock())
+                        for op in operanda:
+                            hand_over(poll(op))
+                        remaining = deadline - clock()
+                        if remaining <= 0:
+                            break
+                        _advance(clock, min(poll_interval, remaining))
                 driver.end_reinforcement(clock())
                 continue
 
@@ -181,7 +255,7 @@ def drive(
                 _route(driver, respond, pending, clock, on_response)
             else:
                 for op in operanda:
-                    pending.extend(op.poll())
+                    pending.extend(poll(op))
                     if pending:
                         routed_any = True
                         _route(driver, respond, pending, clock, on_response)
@@ -200,7 +274,14 @@ def drive(
         disconnected = True
         raise
     finally:
-        _close_all([*operanda, *reinforcers], ignore_os_errors=disconnected)
+        connections.abandon()
+        for device in [*operanda, *reinforcers]:
+            if connections.is_down(device):
+                continue  # closed by the attempt to reopen it
+            if disconnected or connections.can_reopen(device):
+                close_quietly(device)
+            else:
+                _close(device)
 
 
 # ----------------------------------------------------------------------
@@ -208,16 +289,10 @@ def drive(
 # ----------------------------------------------------------------------
 
 
-def _close_all(devices: Sequence[object], *, ignore_os_errors: bool) -> None:
-    for device in devices:
-        close = getattr(device, "close", None)
-        if not callable(close):
-            continue
-        try:
-            close()
-        except OSError:
-            if not ignore_os_errors:
-                raise
+def _close(device: object) -> None:
+    close = getattr(device, "close", None)
+    if callable(close):
+        close()
 
 
 def _resolve_concurrent(
@@ -291,35 +366,6 @@ def _route(
         respond(sample, now)
         if on_response is not None:
             on_response(sample, now)
-
-
-def _read_during_access(
-    operanda: Sequence[Operandum],
-    respond: Callable[[ResponseSample, float], None],
-    clock: Callable[[], float],
-    on_response: Callable[[ResponseSample, float], None] | None,
-    duration: float,
-    poll_interval: float,
-) -> None:
-    """Wait out reinforcer access while handing arriving samples to the driver.
-
-    The driver is reinforcing, so it records these responses without
-    counting them toward the schedule. Every operandum is polled once more
-    at the end of access so that nothing that arrived during access is
-    handed over after ``end_reinforcement``.
-    """
-    deadline = clock() + duration
-    while True:
-        for op in operanda:
-            for sample in op.poll():
-                now = clock()
-                respond(sample, now)
-                if on_response is not None:
-                    on_response(sample, now)
-        remaining = deadline - clock()
-        if remaining <= 0:
-            return
-        _advance(clock, min(poll_interval, remaining))
 
 
 def _has_virtual_subjects(operanda: Sequence[Operandum]) -> bool:
