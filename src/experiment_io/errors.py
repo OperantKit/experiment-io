@@ -8,6 +8,19 @@ __all__ = ["DeviceDisconnected"]
 
 Operation = Literal["read", "write"]
 
+PORT_ERRORS: tuple[type[Exception], ...] = (OSError,)
+"""What a port raises when it fails.
+
+On macOS and Linux, pyserial's ``flush()`` lets the ``termios.error`` of
+``tcdrain`` through, and that is not an ``OSError``.
+"""
+try:
+    import termios
+except ImportError:  # Windows
+    pass
+else:
+    PORT_ERRORS = (OSError, termios.error)
+
 
 class DeviceDisconnected(OSError):  # noqa: N818 - states what happened
     """The port to a device failed while it was being read or written.
@@ -27,8 +40,8 @@ class DeviceDisconnected(OSError):  # noqa: N818 - states what happened
         self.operation: Operation = operation
 
 
-def raise_port_error(exc: OSError, operation: Operation) -> NoReturn:
-    """Raise :class:`DeviceDisconnected` for ``exc``, an ``OSError`` from a port.
+def raise_port_error(exc: Exception, operation: Operation) -> NoReturn:
+    """Raise :class:`DeviceDisconnected` for ``exc``, one of ``PORT_ERRORS`` from a port.
 
     ``serial.SerialException`` is an ``OSError``, so pyserial does not have
     to be imported to recognise it. What a socket stream raises to say

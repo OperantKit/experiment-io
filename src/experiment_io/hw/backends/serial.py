@@ -45,7 +45,8 @@ import logging
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from ...errors import DeviceDisconnected, raise_port_error
+from ...drain import drain
+from ...errors import PORT_ERRORS, DeviceDisconnected, raise_port_error
 from ..protocols import ResponseSample
 
 logger = logging.getLogger(__name__)
@@ -84,7 +85,7 @@ class SerialOperandum:
         while True:
             try:
                 chunk = self.stream.readline()
-            except OSError as exc:
+            except PORT_ERRORS as exc:
                 raise_port_error(exc, "read")
             if not chunk:
                 return None
@@ -198,10 +199,8 @@ class SerialReinforcer:
         }
         try:
             self._write_line(json.dumps(cmd) + "\n")
-            flush = getattr(self.stream, "flush", None)
-            if callable(flush):
-                flush()
-        except OSError as exc:
+            drain(self.stream)
+        except PORT_ERRORS as exc:
             raise_port_error(exc, "write")
 
     def close(self) -> None:

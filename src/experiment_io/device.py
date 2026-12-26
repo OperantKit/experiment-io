@@ -34,7 +34,8 @@ from typing import Any
 from .connection import ConnectionEvent, Connections, PortDisconnected, PortReconnected
 from .connection import close_quietly as _close_quietly
 from .device_session import EVENT_KINDS, DeviceEvent, DeviceSession, DeviceStatus
-from .errors import DeviceDisconnected, raise_port_error
+from .drain import drain
+from .errors import PORT_ERRORS, DeviceDisconnected, raise_port_error
 
 __all__ = [
     "DECISIONS",
@@ -119,8 +120,8 @@ def device_schedule_from_spec(spec: Mapping[str, Any], label: str) -> dict[str, 
 def _send(port: Port, command: dict[str, Any]) -> None:
     try:
         port.write((json.dumps(command) + "\n").encode())
-        port.flush()
-    except OSError as exc:
+        drain(port)
+    except PORT_ERRORS as exc:
         raise_port_error(exc, "write")
 
 
@@ -135,7 +136,7 @@ def _wait(clock: Clock, seconds: float) -> None:
 def _read_json(port: Port) -> dict[str, Any] | None:
     try:
         raw = port.readline()
-    except OSError as exc:
+    except PORT_ERRORS as exc:
         raise_port_error(exc, "read")
     text = (raw.decode(errors="replace") if isinstance(raw, bytes) else str(raw)).strip()
     if not text:
@@ -242,7 +243,7 @@ class _DevicePort:
         return self.stream.write(data)
 
     def flush(self) -> None:
-        self.stream.flush()
+        drain(self.stream)
 
     def reset_input_buffer(self) -> None:
         self._partial = b""
