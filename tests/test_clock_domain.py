@@ -202,7 +202,7 @@ def test_lagged_serial_stream_runs_to_the_exit_condition(
 
 
 @pytest.mark.integration
-def test_responses_after_the_reinforcing_one_in_the_same_poll_are_kept() -> None:
+def test_responses_after_the_reinforcing_one_in_the_same_poll_are_recorded_uncounted() -> None:
     clock = ManualClock()
     burst = _BurstOperandum(clock, at=0.1, device_times=[0.095, 0.097, 0.099])
     runner = _runner(clock, CRF(), 3)
@@ -215,11 +215,11 @@ def test_responses_after_the_reinforcing_one_in_the_same_poll_are_kept() -> None
         is_concurrent=False,
         last_reinforced_operandum=lambda: 0,
         reinforcer_duration=0.05,
+        max_duration=1.0,
     )
 
-    assert runner.is_finished
     assert runner.total_responses == 3
-    assert runner.session.reinforcement_count == 3
+    assert runner.session.reinforcement_count == 1
 
 
 @pytest.mark.unit

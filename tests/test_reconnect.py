@@ -300,6 +300,23 @@ def test_responses_waiting_in_a_port_that_fails_on_write_are_kept(in_line: None)
 
 
 @pytest.mark.integration
+def test_responses_read_before_a_failed_write_come_before_those_still_in_the_port(
+    in_line: None,
+) -> None:
+    clock = ManualClock()
+    rig = _Rig(clock, [1.001, 1.002, 2.0], out=(NEVER, NEVER))  # the first two in one read
+
+    class _WriteFails(_Port):
+        def write(self, data: bytes) -> int:
+            clock.advance(1.5)
+            raise _SerialException("write failed")
+
+    runner = _session(clock, CRF(), 5.0)
+    _run(runner, clock, *_on(_WriteFails(rig), rig.open))
+    assert _device_times(runner) == [1.001, 1.002, 2.0]
+
+
+@pytest.mark.integration
 def test_the_port_can_come_back_during_reinforcer_access(in_line: None) -> None:
     clock = ManualClock()
     rig = _Rig(clock, [1.0, 4.0], out=(2.0, 3.0))

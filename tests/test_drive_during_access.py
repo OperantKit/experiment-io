@@ -4,13 +4,17 @@ Responses the device sends during reinforcer access are handed to the
 session at the host time they arrive, so they land between the
 ``ReinforcerStartEvent`` and the ``ReinforcerEndEvent`` in the record.
 The session records them without counting them toward the schedule.
+Responses read together with the reinforced one, but made after it, come
+first, so the record keeps the order of arrival.
 Virtual subjects do not respond during access, as before.
 """
 
 from __future__ import annotations
 
+import json
+
 import pytest
-from contingency.schedules.ratio import CRF
+from contingency.schedules.ratio import CRF, FR
 from experiment_core import ReinforcerEndEvent, ReinforcerStartEvent, ResponseEvent
 
 from experiment_io import drive
@@ -121,3 +125,76 @@ def test_virtual_subjects_still_do_not_respond_during_access() -> None:
     ends = _times(runner, ReinforcerEndEvent)
     for t in _times(runner, ResponseEvent):
         assert not any(s < t < e for s, e in zip(starts, ends, strict=True))
+
+
+class _StalledStream:
+    """Port whose lines are readable no earlier than ``arrive``."""
+
+    def __init__(self, clock: ManualClock, device_times: list[float], arrive: float) -> None:
+        self.clock = clock
+        self._lines = [(max(t, arrive), t) for t in device_times]
+
+    def readline(self) -> bytes:
+        if self._lines and self._lines[0][0] <= self.clock():
+            _, t = self._lines.pop(0)
+            return (json.dumps({"op": 0, "ts": t, "kind": "response"}) + "\n").encode()
+        return b""
+
+    def write(self, data: bytes) -> int:
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+
+# The first eight lines arrive together at 1.0 s; the fifth completes FR 5.
+# The last one is made and arrives during access (1.0 to 1.2 s).
+_STALLED = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 1.05]
+
+
+def _drive_stalled(device_times: list[float], count: int) -> object:
+    clock = ManualClock()
+    stream = _StalledStream(clock, device_times, arrive=1.0)
+    runner = _runner(clock, FR(5), count)
+    drive(
+        runner,
+        operanda=[SerialOperandum(stream, operandum_index=0)],
+        reinforcers=[SerialReinforcer(stream, operandum_index=0)],
+        clock=clock,
+        is_concurrent=False,
+        last_reinforced_operandum=lambda: 0,
+        reinforcer_duration=0.2,
+        max_duration=3.0,
+        max_steps=50_000,
+    )
+    return runner
+
+
+def _device_times(runner: object) -> list[float]:
+    return [e.device_time for e in runner.session.events if isinstance(e, ResponseEvent)]  # type: ignore[attr-defined]
+
+
+@pytest.mark.integration
+def test_responses_that_arrive_together_keep_the_order_of_arrival() -> None:
+    runner = _drive_stalled(_STALLED, count=5)
+
+    assert _device_times(runner) == _STALLED
+
+
+@pytest.mark.integration
+def test_responses_after_the_reinforced_one_do_not_count_toward_the_next_ratio() -> None:
+    # Five responses are made after access: they alone complete the next FR 5.
+    after = [1.5, 1.6, 1.7, 1.8, 1.9]
+    runner = _drive_stalled([*_STALLED, *after], count=5)
+
+    starts = _times(runner, ReinforcerStartEvent)
+    assert len(starts) == 2
+    assert starts[1] == pytest.approx(1.9, abs=0.01)
+
+
+@pytest.mark.integration
+def test_responses_that_arrive_with_the_last_reinforced_one_are_recorded() -> None:
+    runner = _drive_stalled(_STALLED, count=1)
+
+    assert runner.is_finished  # type: ignore[attr-defined]
+    assert _device_times(runner) == _STALLED

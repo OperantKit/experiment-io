@@ -76,7 +76,9 @@ def drive(
     1. If ``driver.is_reinforcing``, deliver the reinforcer matching the
        triggering operandum and wait ``reinforcer_duration`` (advancing a
        virtual clock deterministically, or :func:`time.sleep` for real
-       wall-clocks). Device operanda are polled every ``poll_interval``
+       wall-clocks). Samples that were read together with the triggering
+       response but come after it are handed over first, so the record keeps
+       the order of arrival. Device operanda are polled every ``poll_interval``
        during access and once more at its end; each sample is handed to
        the driver at ``clock()`` (a reinforcing session records it without
        counting it toward the schedule). With virtual subjects the clock
@@ -91,8 +93,9 @@ def drive(
        routing is selected by ``is_concurrent`` (auto-detected when
        ``None`` from ``driver.session._is_concurrent`` if available,
        else inferred from operandum count > 1). When a sample starts a
-       reinforcer or finishes the session, the samples after it are kept
-       and routed on a later iteration instead of being dropped.
+       reinforcer, the samples after it are kept and handed over at the
+       start of access (step 1); with virtual subjects they are routed
+       after access.
     3. If no sample arrived and the session is still running, advance
        the clock by ``poll_interval`` (or sleep) and call
        :meth:`driver.handle_tick`.
@@ -179,12 +182,19 @@ def drive(
         operanda, reinforcers, interval=reconnect_interval, notify=on_connection
     )
 
+    # Read but not handed to the driver yet, in the order of arrival.
+    pending: deque[ResponseSample] = deque()
+
     def hand_over(samples: Sequence[ResponseSample]) -> None:
         for sample in samples:
             now = clock()
             respond(sample, now)
             if on_response is not None:
                 on_response(sample, now)
+
+    def hand_over_pending() -> None:
+        while pending:
+            hand_over((pending.popleft(),))
 
     def poll(op: Operandum) -> Sequence[ResponseSample]:
         if connections.is_down(op):
@@ -208,6 +218,7 @@ def drive(
             if not connections.can_reopen(reinforcer):
                 raise
             # Responses already received go with the old port; read them first.
+            hand_over_pending()
             for i in connections.operanda_with(reinforcer):
                 with contextlib.suppress(OSError):
                     hand_over(operanda[i].poll())
@@ -218,7 +229,6 @@ def drive(
     disconnected = False
     try:
         session_start = clock()
-        pending: deque[ResponseSample] = deque()
 
         steps = 0
         while not driver.is_finished and steps < max_steps:
@@ -234,6 +244,9 @@ def drive(
                     _freeze_virtual_subjects(operanda, reinforcer_duration)
                 else:
                     deadline = clock() + reinforcer_duration
+                    # Read before access began, so they come before anything
+                    # that arrives during access.
+                    hand_over_pending()
                     while True:
                         # The driver is reinforcing, so it records these responses
                         # without counting them toward the schedule. The last round

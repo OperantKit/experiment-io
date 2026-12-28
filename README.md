@@ -154,7 +154,7 @@ When the driver's `handle_response` / `handle_response_on` accepts a `device_tim
 
 Virtual operanda advance `clock` themselves, so for them the two times are equal.
 
-During reinforcer access `drive` keeps polling every `poll_interval` and hands each arriving response to the session at that moment, polling once more before `end_reinforcement`, so the response lands between `reinforcer_start` and `reinforcer_end` in the record. The session records it without counting it toward the schedule. Virtual subjects do not respond during access.
+During reinforcer access `drive` keeps polling every `poll_interval` and hands each arriving response to the session at that moment, polling once more before `end_reinforcement`, so the response lands between `reinforcer_start` and `reinforcer_end` in the record. The session records it without counting it toward the schedule. When several responses arrive in one read, as after a stall of the host or the port, the ones after the response that produced the reinforcer are handed over first, at the start of access, and are recorded without being counted in the same way. The record therefore keeps the order in which the responses arrived. Virtual subjects do not respond during access.
 
 ### Decision on the device
 
