@@ -62,7 +62,7 @@ print(runner.state_name, runner.component_responses, [len(f.calls) for f in feed
 # FINISHED [45, 6] [9, 1] 49.8
 ```
 
-速いほうの反応者 (毎秒 2 反応) が 10 回のうち 9 回の強化子を得ました。どの強化子も、比率を満たしたオペランダムと対になった給餌器が提示しています。時計には 1 回の提示ごとに 3 秒の強化子への接近時間が含まれます。`MultiVirtualOperandum` と `RecordingReinforcer` を `SerialOperandum` と `SerialReinforcer` に置き換えると、同じセッションがマイコンで動きます。
+速いほうの反応者 (毎秒 2 反応) が 10 回のうち 9 回の強化子を得ました。どの強化子も、比率を満たしたオペランダムと対になった給餌器が提示しています。時計には 1 回の提示ごとに 3 秒の強化子への接近時間が含まれます。`MultiVirtualOperandum` と `RecordingReinforcer` を `MultiSerialOperandum` と `SerialReinforcer` に置き換えると、同じセッションがマイコンで動きます。
 
 ## 含まれるもの
 
@@ -78,7 +78,7 @@ print(runner.state_name, runner.component_responses, [len(f.calls) for f in feed
 | | `MprSubject` | 得た強化率、スケジュールの結合 (`("FR", n)`、`("VR", n)`、`"interval"` のどれかを実験者が渡します)、反応にかかる時間で反応率が決まります (Killeen の強化の数理原理、MPR)。強化子のあとに直前の強化間間隔の一定の割合だけ反応を止める休止を付けられます。既定は原典の公表値です (VR のラット、Killeen & Sitomer, 2003。FI のハト、Killeen, 2023) |
 | | `MatchingSubject` | 局所的な強化率が高いオペランダムへ反応を移します (逐次改良; Herrnstein & Vaughan, 1980) |
 | | `RaCSubject` | 2 つのオペランダム (標的・代替) を、選択としての再燃 (Resurgence as Choice) で反応します。選択肢の価値はセッションごとの強化率の履歴を時間で重みづけた平均で、代替を消去すると標的の反応が戻ります (再燃)。既定は原典の模擬に使われた値です (Shahan & Craig, 2017) |
-| シリアル | `SerialOperandum`、`SerialReinforcer`、`open_serial` (`experiment_io.hw.backends.serial`) | `readline` / `write` / `flush` を持つ任意のストリームで、改行区切りの JSON を話す装置。`open_serial` は pyserial で実際のポートを開きます |
+| シリアル | `SerialOperandum`、`MultiSerialOperandum`、`SerialReinforcer`、`open_serial` (`experiment_io.hw.backends.serial`) | `readline` / `write` / `flush` を持つ任意のストリームで、改行区切りの JSON を話す装置。`open_serial` は pyserial で実際のポートを開きます |
 | HIL | `HilBridge` (`experiment_io.hw.backends.hil_bridge`) | HIL のプログラムを起動し、その標準入力と標準出力でやりとりします |
 | 機器での判断 | `drive_device`、`device_schedule_from_spec`、`check_decision_clock`、`probe_fixture` (`experiment_io.device`) | 随伴性を自分で判断する機器に単一のスケジュールを載せ、決めた数の強化子まで動かし、機器の報告を受け取ります。[機器での判断](#機器での判断) を参照 |
 | 時間制約スレッド | `time_constraint` (`experiment_io.realtime`) | 呼び出したスレッドを macOS の時間制約ポリシー (周期 = 渡した `poll_interval`、計算時間 = 周期の 1/5) で動かし、抜けるときに標準のポリシーへ戻す context manager。macOS 以外や呼び出しに失敗したときは何も変えず、返す `RealtimeResult` に理由が入ります |
@@ -97,6 +97,17 @@ host -> device   {"cmd": "reinforcer", "op": 0, "duration": 3.0}
 ```
 
 pyserial の `Serial` をそのまま渡せます。`io.StringIO` のような文字列のストリームも渡せます。命令は UTF-8 のバイト列で書き、文字列のストリームには文字列で書きます。`timeout=0` では、改行がまだ届いていない途中の行が読めることがあります。`SerialOperandum` はその途中の分を取っておき、残りが届いてから 1 行として読むので、2 回の poll に分かれた反応も失われません。
+
+並立スケジュールでは、1 本のポートで複数のオペランダムを扱えます。このときポートを読むのは `MultiSerialOperandum` だけで、`split()` が `op` ごとに 1 つのオペランダムを返します。`op` は `Conc(...)` の 1 つ目の成分が 0、2 つ目が 1、… です (1 本のポートに `SerialOperandum` を複数付けると、互いに相手の行を捨ててしまいます)。まとめて届いた反応は、オペランダムが違っても、`drive` が届いた順にセッションへ渡します。どのオペランダムにも当たらない `op` の行は捨て、その `op` ごとに 1 回だけ警告します。
+
+```python
+# requires pyserial and a device on the port
+from experiment_io.hw.backends.serial import MultiSerialOperandum, SerialReinforcer, open_serial
+
+port = open_serial("/dev/ttyACM0")
+operanda = MultiSerialOperandum(port, 2).split()
+feeders = [SerialReinforcer(port, operandum_index=i) for i in range(2)]
+```
 
 セッションの途中でポートが失敗しても、装置に `reopen` (ポートを開き直して新しいストリームを返す関数) を渡してあれば、`drive` はセッションを続けます。セッションの時計、時間に基づくスケジュール、終了条件、ほかのポートの装置は止まりません。`drive` は失敗したポートを閉じ、`reopen` を別のスレッドで 0.5 秒 (`reconnect_interval`) ごとに、成功するまで回数の上限なしで呼びます。`reopen` が出す例外は、種類によらず「まだ開けない」とみなします。失敗の前に届いていた反応は記録されます。ポートが切れている間の反応は記録されません。装置がためておいて後で送ってきた場合は、届いたときのセッション時刻で記録されます。送れなかった強化子の命令は後から送り直さず、セッションはその強化子を普段どおり数えます。
 

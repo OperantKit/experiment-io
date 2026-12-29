@@ -26,6 +26,8 @@ import inspect
 import time
 from collections import deque
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from functools import partial
 from typing import Protocol, runtime_checkable
 
 from .connection import ConnectionEvent, Connections, close_quietly
@@ -86,7 +88,9 @@ def drive(
        are called instead, since they do not respond during access. Then
        call :meth:`driver.end_reinforcement`.
     2. Otherwise route any samples left over from the previous poll, or
-       poll the operanda in order. Each
+       poll the operanda in order (those split from one
+       :class:`~experiment_io.hw.backends.serial.MultiSerialOperandum`
+       together, in the order of arrival). Each
        :class:`~experiment_io.hw.ResponseSample` is routed through
        :meth:`driver.handle_response_on` (concurrent) or
        :meth:`driver.handle_response` (single-component). Concurrent
@@ -115,9 +119,10 @@ def drive(
     advance ``clock`` themselves, so for them the two times are equal.
 
     When the port to a device fails and the device was given a ``reopen``
-    function (:class:`~experiment_io.hw.backends.serial.SerialOperandum`
-    and :class:`~experiment_io.hw.backends.serial.SerialReinforcer` take
-    one), the session goes on: ``clock``, :meth:`driver.handle_tick`, the
+    function (:class:`~experiment_io.hw.backends.serial.SerialOperandum`,
+    :class:`~experiment_io.hw.backends.serial.MultiSerialOperandum` and
+    :class:`~experiment_io.hw.backends.serial.SerialReinforcer` take one),
+    the session goes on: ``clock``, :meth:`driver.handle_tick`, the
     end conditions and the devices on other ports are not affected. The
     port is closed and ``reopen`` is called in a thread, every
     ``reconnect_interval`` seconds and without a limit, until it returns a
@@ -178,6 +183,7 @@ def drive(
     get_last_op = _resolve_last_op_getter(driver, last_reinforced_operandum)
     respond = _responder(driver, is_concurrent_resolved)
     has_virtual = _has_virtual_subjects(operanda)
+    sources = _sources(operanda)
     connections = Connections(
         operanda, reinforcers, interval=reconnect_interval, notify=on_connection
     )
@@ -196,15 +202,15 @@ def drive(
         while pending:
             hand_over((pending.popleft(),))
 
-    def poll(op: Operandum) -> Sequence[ResponseSample]:
-        if connections.is_down(op):
+    def poll(source: _Source) -> Sequence[ResponseSample]:
+        if connections.is_down(source.device):
             return ()
         try:
-            return op.poll()
+            return source.poll()
         except DeviceDisconnected as exc:
-            if not connections.can_reopen(op):
+            if not connections.can_reopen(source.device):
                 raise
-            connections.lost(op, exc, clock())
+            connections.lost(source.device, exc, clock())
             return ()
 
     def deliver(index: int) -> None:
@@ -219,9 +225,10 @@ def drive(
                 raise
             # Responses already received go with the old port; read them first.
             hand_over_pending()
-            for i in connections.operanda_with(reinforcer):
-                with contextlib.suppress(OSError):
-                    hand_over(operanda[i].poll())
+            for source in sources:
+                if source.index in connections.operanda_with(reinforcer):
+                    with contextlib.suppress(OSError):
+                        hand_over(source.poll())
             now = clock()
             connections.lost(reinforcer, exc, now)
             connections.undelivered(index, now, attempted=True)
@@ -253,8 +260,8 @@ def drive(
                         # is at the end of access, so that nothing that arrived
                         # during access is handed over after end_reinforcement.
                         connections.step(clock())
-                        for op in operanda:
-                            hand_over(poll(op))
+                        for source in sources:
+                            hand_over(poll(source))
                         remaining = deadline - clock()
                         if remaining <= 0:
                             break
@@ -267,8 +274,8 @@ def drive(
                 routed_any = True
                 _route(driver, respond, pending, clock, on_response)
             else:
-                for op in operanda:
-                    pending.extend(poll(op))
+                for source in sources:
+                    pending.extend(poll(source))
                     if pending:
                         routed_any = True
                         _route(driver, respond, pending, clock, on_response)
@@ -300,6 +307,39 @@ def drive(
 # ----------------------------------------------------------------------
 # Helpers
 # ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Source:
+    """What ``drive`` polls: an operandum, or all those that one reader serves."""
+
+    index: int  # of ``device`` in ``operanda``
+    device: Operandum
+    poll: Callable[[], Sequence[ResponseSample]]
+
+
+def _sources(operanda: Sequence[Operandum]) -> list[_Source]:
+    """Return what to poll, in the order of ``operanda``.
+
+    Operanda split from one reader (``MultiSerialOperandum``) are polled
+    together: one after the other, responses that arrived in one read would
+    be handed over by operandum and not in the order of arrival, which
+    changes when a changeover takes place.
+    """
+    sources: list[_Source] = []
+    seen: set[int] = set()
+    for index, op in enumerate(operanda):
+        reader = getattr(op, "_parent", None)
+        poll_in_order = getattr(reader, "poll_in_order", None)
+        if not callable(poll_in_order):
+            sources.append(_Source(index, op, op.poll))
+        elif id(reader) not in seen:
+            seen.add(id(reader))
+            wanted = frozenset(
+                o.operandum_index for o in operanda if getattr(o, "_parent", None) is reader
+            )
+            sources.append(_Source(index, op, partial(poll_in_order, wanted)))
+    return sources
 
 
 def _close(device: object) -> None:

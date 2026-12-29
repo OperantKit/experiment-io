@@ -30,6 +30,7 @@ A polling loop written for one device mixes timing, routing, and device code. Th
 
 ## Do not
 
+- Do not put several `SerialOperandum` on one port; each drops the lines of the others. Use `MultiSerialOperandum(port, n).split()`.
 - Do not pass operanda and reinforcers of different lengths; `reinforcers[i]` pairs with `operanda[i]`.
 - Do not use a wall-clock time source in tests; use `ManualClock` and seeded virtual subjects.
 - Do not hand a device's `ts` to the session runner as the response time; the device's line arrives after the host has already ticked past it, and the schedule stops with `ScheduleStateError: Non-monotonic time`.

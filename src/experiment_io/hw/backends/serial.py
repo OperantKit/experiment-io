@@ -25,6 +25,10 @@ Host -> device (one JSON object per line)::
 
     {"cmd": "reinforcer", "op": <int>, "duration": <float>}
 
+Only one object may read a port, because each line can be read once. For
+several operanda on one port, let :class:`MultiSerialOperandum` read it and
+hand each operandum its own lines.
+
 A port that fails while it is read or written (pyserial raises
 ``SerialException``, an ``OSError``) raises
 :class:`experiment_io.DeviceDisconnected`. Give the devices ``reopen``, a
@@ -42,7 +46,7 @@ from __future__ import annotations
 import io
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any, Protocol
 
 from ...drain import drain
@@ -58,18 +62,13 @@ class _LineStream(Protocol):
     def flush(self) -> None: ...
 
 
-class SerialOperandum:
-    """Operandum that reads JSONL response events from a stream."""
+class _ResponseReader:
+    """The one reader of a stream: turns its lines into response samples."""
 
     def __init__(
-        self,
-        stream: _LineStream,
-        operandum_index: int,
-        *,
-        reopen: Callable[[], _LineStream] | None = None,
+        self, stream: _LineStream, *, reopen: Callable[[], _LineStream] | None = None
     ) -> None:
         self.stream = stream
-        self.operandum_index = operandum_index
         self.reopen = reopen
         self._partial: bytes | str = ""
         self._failure: DeviceDisconnected | None = None
@@ -105,8 +104,12 @@ class SerialOperandum:
                 return chunk.decode("utf-8", errors="replace")
             return chunk
 
-    def poll(self) -> list[ResponseSample]:
-        """Return the responses that have arrived.
+    def _accepts(self, op: int) -> bool:
+        """Say whether responses on operandum ``op`` are read or dropped."""
+        raise NotImplementedError
+
+    def _read(self) -> list[ResponseSample]:
+        """Return the accepted responses that have arrived, in that order.
 
         When the port fails after some were read, they are returned and the
         next call raises the :class:`~experiment_io.DeviceDisconnected`.
@@ -130,11 +133,11 @@ class SerialOperandum:
             try:
                 payload = json.loads(line)
             except json.JSONDecodeError:
-                logger.warning("SerialOperandum: skipping malformed line: %r", line)
+                logger.warning("%s: skipping malformed line: %r", type(self).__name__, line)
                 continue
             if not isinstance(payload, dict):
                 logger.warning(
-                    "SerialOperandum: skipping non-object payload: %r", payload
+                    "%s: skipping non-object payload: %r", type(self).__name__, payload
                 )
                 continue
             if payload.get("kind") != "response":
@@ -144,11 +147,12 @@ class SerialOperandum:
                 ts = float(payload["ts"])
             except (KeyError, TypeError, ValueError):
                 logger.warning(
-                    "SerialOperandum: skipping payload with bad fields: %r",
+                    "%s: skipping payload with bad fields: %r",
+                    type(self).__name__,
                     payload,
                 )
                 continue
-            if op != self.operandum_index:
+            if not self._accepts(op):
                 continue
             samples.append(
                 ResponseSample(operandum_index=op, timestamp=ts)
@@ -159,6 +163,122 @@ class SerialOperandum:
         close = getattr(self.stream, "close", None)
         if callable(close):
             close()
+
+
+class SerialOperandum(_ResponseReader):
+    """Operandum that reads JSONL response events from a stream.
+
+    It drops the lines of other operanda. When the stream carries several
+    that are all used, read it with :class:`MultiSerialOperandum` instead.
+    """
+
+    def __init__(
+        self,
+        stream: _LineStream,
+        operandum_index: int,
+        *,
+        reopen: Callable[[], _LineStream] | None = None,
+    ) -> None:
+        super().__init__(stream, reopen=reopen)
+        self.operandum_index = operandum_index
+
+    def _accepts(self, op: int) -> bool:
+        return op == self.operandum_index
+
+    def poll(self) -> list[ResponseSample]:
+        """Return the responses that have arrived.
+
+        When the port fails after some were read, they are returned and the
+        next call raises the :class:`~experiment_io.DeviceDisconnected`.
+        """
+        return self._read()
+
+
+class MultiSerialOperandum(_ResponseReader):
+    """Reads one stream that carries the responses of ``n_operanda`` operanda.
+
+    :meth:`split` returns the operanda to pass to :func:`experiment_io.drive`,
+    one for each ``op`` from 0 to ``n_operanda - 1``. Pair each with a
+    :class:`SerialReinforcer` of the same index. Lines with another ``op`` are
+    dropped, with one warning for each such ``op``. Reconnecting keeps the
+    responses that were read and not returned yet.
+    """
+
+    def __init__(
+        self,
+        stream: _LineStream,
+        n_operanda: int,
+        *,
+        reopen: Callable[[], _LineStream] | None = None,
+    ) -> None:
+        if n_operanda < 1:
+            raise ValueError(f"n_operanda must be >= 1, got {n_operanda}")
+        super().__init__(stream, reopen=reopen)
+        self.n_operanda = n_operanda
+        # Read but not returned yet, in the order of arrival.
+        self._waiting: list[ResponseSample] = []
+        self._unknown: set[int] = set()
+
+    def split(self) -> list[_MultiSerialChild]:
+        return [_MultiSerialChild(i, self) for i in range(self.n_operanda)]
+
+    def _accepts(self, op: int) -> bool:
+        if 0 <= op < self.n_operanda:
+            return True
+        if op not in self._unknown:
+            self._unknown.add(op)
+            logger.warning(
+                "MultiSerialOperandum: dropping the responses on operandum %d; "
+                "the operanda are 0 to %d",
+                op,
+                self.n_operanda - 1,
+            )
+        return False
+
+    def poll_in_order(self, wanted: Collection[int]) -> list[ResponseSample]:
+        """Return the responses on the ``wanted`` operanda in the order of arrival.
+
+        When the port has failed, what arrived before is returned first; the
+        :class:`~experiment_io.DeviceDisconnected` is raised once nothing on
+        the ``wanted`` operanda is left.
+        """
+        failure: DeviceDisconnected | None = None
+        try:
+            self._waiting.extend(self._read())
+        except DeviceDisconnected as exc:
+            failure = exc
+        found = [s for s in self._waiting if s.operandum_index in wanted]
+        if failure is not None and not found:
+            raise failure
+        self._waiting = [s for s in self._waiting if s.operandum_index not in wanted]
+        return found
+
+
+class _MultiSerialChild:
+    """One operandum of a :class:`MultiSerialOperandum`."""
+
+    def __init__(self, operandum_index: int, parent: MultiSerialOperandum) -> None:
+        self.operandum_index = operandum_index
+        self._parent = parent
+
+    @property
+    def stream(self) -> _LineStream:
+        return self._parent.stream
+
+    @property
+    def reopen(self) -> Callable[[], _LineStream] | None:
+        return self._parent.reopen
+
+    def reconnect(self, stream: _LineStream) -> None:
+        """Let every operandum of this port read from ``stream`` from now on."""
+        self._parent.reconnect(stream)
+
+    def poll(self) -> list[ResponseSample]:
+        """Return the responses on this operandum that have arrived."""
+        return self._parent.poll_in_order((self.operandum_index,))
+
+    def close(self) -> None:
+        self._parent.close()
 
 
 class SerialReinforcer:
@@ -227,6 +347,7 @@ def open_serial(port: str, baud: int = 115200, timeout: float = 0.0) -> Any:
 
 
 __all__ = [
+    "MultiSerialOperandum",
     "SerialOperandum",
     "SerialReinforcer",
     "open_serial",

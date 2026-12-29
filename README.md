@@ -62,7 +62,7 @@ print(runner.state_name, runner.component_responses, [len(f.calls) for f in feed
 # FINISHED [45, 6] [9, 1] 49.8
 ```
 
-The faster responder (2 responses/s) produced 9 of the 10 reinforcers, each delivered by the feeder paired with the operandum that completed the ratio; the clock includes 3 s of reinforcer access per delivery. Replacing `MultiVirtualOperandum` and `RecordingReinforcer` with `SerialOperandum` and `SerialReinforcer` runs the same session on a microcontroller.
+The faster responder (2 responses/s) produced 9 of the 10 reinforcers, each delivered by the feeder paired with the operandum that completed the ratio; the clock includes 3 s of reinforcer access per delivery. Replacing `MultiVirtualOperandum` and `RecordingReinforcer` with `MultiSerialOperandum` and `SerialReinforcer` runs the same session on a microcontroller.
 
 ## What is included
 
@@ -78,7 +78,7 @@ The faster responder (2 responses/s) produced 9 of the 10 reinforcers, each deli
 | | `MprSubject` | Response rate set by the obtained reinforcement rate, the coupling of the schedule (`("FR", n)`, `("VR", n)` or `"interval"`, passed by the experimenter) and the response time, after Killeen's Mathematical Principles of Reinforcement; optional pause of a fraction of the last interval after each reinforcer; published parameters by default (rats on VR, Killeen & Sitomer, 2003; pigeons on FI, Killeen, 2023) |
 | | `MatchingSubject` | Shifts responding toward the operandum with the higher local reinforcement rate (melioration; Herrnstein & Vaughan, 1980) |
 | | `RaCSubject` | Two operanda (target, alternative) responding by Resurgence as Choice: the values of the options are temporally weighted histories of the session reinforcement rates, so the target recovers when the alternative is extinguished (resurgence); published simulation parameters by default (Shahan & Craig, 2017) |
-| Serial | `SerialOperandum`, `SerialReinforcer`, `open_serial` (`experiment_io.hw.backends.serial`) | A device that speaks newline-delimited JSON over any stream with `readline` / `write` / `flush`; `open_serial` opens a real port with pyserial |
+| Serial | `SerialOperandum`, `MultiSerialOperandum`, `SerialReinforcer`, `open_serial` (`experiment_io.hw.backends.serial`) | A device that speaks newline-delimited JSON over any stream with `readline` / `write` / `flush`; `open_serial` opens a real port with pyserial |
 | HIL | `HilBridge` (`experiment_io.hw.backends.hil_bridge`) | Starts a HIL program and talks to it over its standard input and output |
 | Decision on the device | `drive_device`, `device_schedule_from_spec`, `check_decision_clock`, `probe_fixture` (`experiment_io.device`) | Loads an atomic schedule onto a device that decides the contingency itself, runs it until a number of reinforcers, and fetches the device's report; see [Decision on the device](#decision-on-the-device) |
 | Real-time thread | `time_constraint` (`experiment_io.realtime`) | A context manager that runs the calling thread under the macOS time-constraint policy (period = the `poll_interval` you pass, computation = period / 5) and restores the standard policy on exit; elsewhere, or if the call fails, it changes nothing and its `RealtimeResult` says why |
@@ -97,6 +97,17 @@ host -> device   {"cmd": "reinforcer", "op": 0, "duration": 3.0}
 ```
 
 A pyserial `Serial` can be passed as is, and so can a text stream such as `io.StringIO`. Commands are written as UTF-8 bytes, or as text when the stream is a text stream. With `timeout=0` a read can return a line whose newline has not arrived yet; `SerialOperandum` keeps that part and reads the line once the rest arrives, so a response split across two polls is not lost.
+
+For a concurrent schedule, one port can carry several operanda. `MultiSerialOperandum` is then the only reader of the port, and `split()` returns one operandum for each `op`: 0 for the first component of `Conc(...)`, 1 for the second, and so on. (Several `SerialOperandum` on one port would each drop the lines of the others.) `drive` hands responses that arrive together to the session in the order of arrival, also across operanda. Lines whose `op` belongs to no operandum are dropped, with one warning for each such `op`.
+
+```python
+# requires pyserial and a device on the port
+from experiment_io.hw.backends.serial import MultiSerialOperandum, SerialReinforcer, open_serial
+
+port = open_serial("/dev/ttyACM0")
+operanda = MultiSerialOperandum(port, 2).split()
+feeders = [SerialReinforcer(port, operandum_index=i) for i in range(2)]
+```
 
 When the port fails during a session, `drive` goes on if the devices were given `reopen`, a function that opens the port again and returns the new stream. The session clock, the time-based schedules, the end conditions and the devices on other ports keep running. `drive` closes the failed port and calls `reopen` in a thread, every 0.5 s (`reconnect_interval`) and without a limit, until it succeeds; any exception from `reopen` means "not yet". Responses that arrived before the failure are recorded. Responses made while the port is gone are not, unless the device keeps them and sends them later, in which case they get the session time at which they arrive. A reinforcer command that could not be sent is not sent later, and the session counts that reinforcer as usual.
 
