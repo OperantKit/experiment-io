@@ -15,6 +15,7 @@ try:
 except PackageNotFoundError:  # pragma: no cover - fallback when not installed
     __version__ = "0.0.0+unknown"
 
+from .clock import host_clock
 from .connection import (
     ConnectionEvent,
     PortDisconnected,
@@ -33,4 +34,5 @@ __all__ = [
     "SessionDriverLike",
     "__version__",
     "drive",
+    "host_clock",
 ]

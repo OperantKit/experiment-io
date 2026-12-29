@@ -31,6 +31,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from .clock import host_clock
 from .connection import ConnectionEvent, Connections, PortDisconnected, PortReconnected
 from .connection import close_quietly as _close_quietly
 from .device_session import EVENT_KINDS, DeviceEvent, DeviceSession, DeviceStatus
@@ -301,7 +302,7 @@ def drive_device(
     name = label if label is not None else str(schedule.get("type"))
     load_schedule = device_schedule_from_spec(schedule, name)  # before the port is touched
     check_decision_clock("device", DEVICE_CLOCK_TYPE)
-    clock = clock or time.monotonic
+    clock = clock or host_clock()
 
     port = _DevicePort(open_port(), reopen)
     failed = False
@@ -501,7 +502,7 @@ def probe_fixture(
     port: Port, fixture: Mapping[str, Any], *, clock: Clock | None = None
 ) -> ProbeResult:
     """Load the fixture's schedule and compare each ``probe`` outcome with ``expect``."""
-    clock = clock or time.monotonic
+    clock = clock or host_clock()
     name = str(fixture.get("name", "?"))
     _quiet(port, clock)
     _load(port, clock, name, {"cmd": "load", "schedule": fixture["schedule"]})
