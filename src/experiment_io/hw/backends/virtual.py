@@ -6,7 +6,8 @@ and ``MatchingSubject``) and a
 deterministic ``ManualClock`` so that the same hardware-driven runner
 code path can be exercised with no real I/O. This is the canonical home
 for the ``ManualClock`` / ``VirtualSubject`` / ``ScallopSubject`` /
-``SpacedRespondingSubject`` / ``IrtCopyistSubject`` / ``MatchingSubject`` /
+``SpacedRespondingSubject`` / ``IrtCopyistSubject`` /
+``MagnitudeSensitiveSubject`` / ``MatchingSubject`` /
 ``MultiVirtualSubject`` primitives used by
 experiment harnesses.
 """
@@ -342,6 +343,150 @@ class IrtCopyistSubject:
             self._pool.pop(0)
             self._pool.append(self._last_irt)
         self._last_irt = None
+
+
+class MagnitudeSensitiveSubject:
+    """Responder paced by the previous interreinforcer interval and the reinforcer duration.
+
+    The subject keeps three quantities: ``t_prev``, the last
+    interreinforcer interval (from the end of one reinforcer to the start
+    of the next, summed over its own IRTs); ``activation``, the time for
+    which one reinforcer keeps responding going; and ``elapsed``, the time
+    since the end of the last reinforcer.
+
+    - On a reinforcer of duration ``d``, ``t_prev`` takes the value of
+      ``elapsed``, ``elapsed`` restarts from zero, and ``activation``
+      becomes ``a_max * d / (q + d)``, a rectangular hyperbola that rises
+      with ``d`` and levels off at ``a_max`` (``q`` is the duration giving
+      half of it).
+    - The first IRT after a reinforcer (the post-reinforcement pause) is
+      ``t0 + k * t_prev`` times log-normal noise with mean 1 and
+      coefficient of variation ``cv``.
+    - Every other IRT (the run) is ``delta`` plus an exponential variate
+      with mean ``delta * t_prev / activation``, so its mean is
+      ``delta * (1 + t_prev / activation)``.
+    - Before the first reinforcer, ``t_prev`` is ``t_init`` and
+      ``activation`` is computed from ``d_init``; the first IRT is a run
+      IRT.
+
+    The subject knows only its own responses and when a reinforcer came
+    and how long it lasted; it does not know the schedule, the ratio
+    requirement or any break point. Under a progressive-ratio schedule a
+    larger requirement lengthens the interreinforcer interval, which
+    lengthens the next pause and slows the next run, which lengthens the
+    interval again; whether and where responding stops is left to that
+    interaction. The reinforcer duration enters only through
+    ``activation``. A zero-duration reinforcer gives zero activation: the
+    pause is still emitted, after which the run IRT is infinite (the
+    subject stops responding).
+
+    The pause and run terms follow the real-time form of the theory of
+    progressive-ratio performance in Bradshaw and Killeen (2012), where
+    the pause is a linear function of the prior interreinforcer interval
+    and the specific activation parameter reflects the incentive value of
+    the reinforcer. The hyperbolic dependence of activation on reinforcer
+    magnitude follows the fits reported by Rickard et al. (2009). The
+    defaults ``k = 0.5``, ``t0 = 2.0`` and ``delta = 0.25`` are rounded
+    from Killeen et al. (2009); ``t_init = 2.0`` is the nominal interval
+    under FR 1 used by Bradshaw and Killeen (2012); ``a_max``, ``q``,
+    ``cv`` and ``d_init`` are not taken from the literature.
+
+    Bradshaw, C. M., & Killeen, P. R. (2012). A theory of behaviour on
+    progressive ratio schedules, with applications in behavioural
+    pharmacology. *Psychopharmacology*, *222*(4), 549–564.
+    https://doi.org/10.1007/s00213-012-2771-4
+
+    Killeen, P. R., Posadas-Sanchez, D., Johansen, E. B., & Thrailkill,
+    E. A. (2009). Progressive ratio schedules of reinforcement. *Journal
+    of Experimental Psychology: Animal Behavior Processes*, *35*(1),
+    35–50. https://doi.org/10.1037/a0012497
+
+    Rickard, J. F., Body, S., Zhang, Z., Bradshaw, C. M., & Szabadi, E.
+    (2009). Effect of reinforcer magnitude on performance maintained by
+    progressive-ratio schedules. *Journal of the Experimental Analysis of
+    Behavior*, *91*(1), 75–87. https://doi.org/10.1901/jeab.2009.91-75
+    """
+
+    def __init__(
+        self,
+        *,
+        k: float = 0.5,
+        t0: float = 2.0,
+        delta: float = 0.25,
+        a_max: float = 150.0,
+        q: float = 2.0,
+        cv: float = 0.2,
+        t_init: float = 2.0,
+        d_init: float = 1.0,
+        seed: int = 0,
+    ) -> None:
+        if not 0 <= k < 1:
+            raise ValueError(f"k must be in [0, 1), got {k}")
+        if t0 < 0:
+            raise ValueError(f"t0 must be >= 0, got {t0}")
+        if delta <= 0:
+            raise ValueError(f"delta must be > 0, got {delta}")
+        if a_max <= 0:
+            raise ValueError(f"a_max must be > 0, got {a_max}")
+        if q <= 0:
+            raise ValueError(f"q must be > 0, got {q}")
+        if cv < 0:
+            raise ValueError(f"cv must be >= 0, got {cv}")
+        if t_init <= 0:
+            raise ValueError(f"t_init must be > 0, got {t_init}")
+        if d_init <= 0:
+            raise ValueError(f"d_init must be > 0, got {d_init}")
+        self.k = k
+        self.t0 = t0
+        self.delta = delta
+        self.a_max = a_max
+        self.q = q
+        self.cv = cv
+        self._sigma = math.sqrt(math.log(1.0 + cv * cv))
+        self._rng = random.Random(seed)
+        self._t_prev = t_init
+        self._activation = self._activation_for(d_init)
+        self._elapsed = 0.0
+        self._after_reinforcer = False
+
+    @property
+    def t_prev(self) -> float:
+        """The last interreinforcer interval, in seconds."""
+        return self._t_prev
+
+    @property
+    def activation(self) -> float:
+        """Seconds for which the last reinforcer activates responding."""
+        return self._activation
+
+    @property
+    def elapsed(self) -> float:
+        """Time since the end of the last reinforcer (or since start)."""
+        return self._elapsed
+
+    def _activation_for(self, duration: float) -> float:
+        return self.a_max * duration / (self.q + duration)
+
+    def next_irt(self) -> float:
+        if self._after_reinforcer:
+            self._after_reinforcer = False
+            noise = math.exp(self._rng.gauss(-self._sigma * self._sigma / 2.0, self._sigma))
+            irt = (self.t0 + self.k * self._t_prev) * noise
+        elif self._activation == 0.0:
+            irt = math.inf
+        else:
+            mean_extra = self.delta * self._t_prev / self._activation
+            irt = self.delta - math.log(1.0 - self._rng.random()) * mean_extra
+        self._elapsed += irt
+        return irt
+
+    def freeze_for_reinforcer(self, duration: float) -> None:
+        if duration < 0:
+            raise ValueError(f"duration must be >= 0, got {duration}")
+        self._t_prev = self._elapsed
+        self._elapsed = 0.0
+        self._activation = self._activation_for(duration)
+        self._after_reinforcer = True
 
 
 class SingleSubject(Protocol):
@@ -1134,6 +1279,7 @@ __all__ = [
     "ScallopSubject",
     "SpacedRespondingSubject",
     "IrtCopyistSubject",
+    "MagnitudeSensitiveSubject",
     "SingleSubject",
     "MultiSubject",
     "MatchingSubject",
