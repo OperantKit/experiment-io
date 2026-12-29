@@ -10,9 +10,12 @@ that says how to run it on the host instead.
 The device speaks JSON lines. Commands: ``load`` (``schedule: {type,
 params}`` in the conformance fixture form, ``reinforcer: {op, duration}``,
 ``stop_after: {reinforcers}``), ``start``, ``stop``, ``report`` and
-``probe``. Events: ``loaded {firmware}``, ``error {code, msg}``, ``started {ts,
+``probe``; ``sync_pulse`` when the device is to send sync pulses
+(:class:`experiment_io.SyncPulses`). Events: ``loaded {firmware}``,
+``error {code, msg}``, ``started {ts,
 seq}``, ``response``, ``reinforcer_start``, ``reinforcer_end``,
-``stopped``, ``report`` and ``outcome``. Session time is the device clock:
+``stopped``, ``report``, ``outcome``, ``sync_pulse_set`` and
+``sync_pulse {id, ts, seq}``. Session time is the device clock:
 ``session_start`` is the ``ts`` of ``started`` and every event carries the
 device's time. A log of such a run says ``clock_type = "device"`` and
 ``decision = "device"``; :func:`check_decision_clock` refuses a pair that
@@ -37,6 +40,7 @@ from .connection import close_quietly as _close_quietly
 from .device_session import EVENT_KINDS, DeviceEvent, DeviceSession, DeviceStatus
 from .drain import drain
 from .errors import PORT_ERRORS, DeviceDisconnected, raise_port_error
+from .sync_pulse import SyncPulse, SyncPulses
 
 __all__ = [
     "DECISIONS",
@@ -49,6 +53,7 @@ __all__ = [
     "DeviceUnsupportedError",
     "ProbeResult",
     "check_decision_clock",
+    "configure_sync_pulses",
     "device_schedule_from_spec",
     "drive_device",
     "probe_fixture",
@@ -184,6 +189,29 @@ def _load(port: Port, clock: Clock, label: str, command: dict[str, Any]) -> dict
     return reply
 
 
+def configure_sync_pulses(
+    port: Port, sync_pulses: SyncPulses, *, clock: Clock | None = None
+) -> dict[str, Any]:
+    """Ask the device on ``port`` for sync pulses in its next session.
+
+    Call it between sessions. The device sends them from the start of the
+    session to its end, whoever decides the contingency, and none in the
+    session after that. Returns the device's answer; raises
+    :class:`OSError` when it refuses or does not know the command.
+    :func:`drive_device` calls this itself.
+    """
+    clock = clock or time.monotonic
+    _send(port, sync_pulses.command())
+    reply = _await(port, clock, {"sync_pulse_set", "error"}, _REPLY_TIMEOUT_S)
+    if reply is None:
+        raise OSError(
+            "the device did not answer sync_pulse; its firmware may not send sync pulses"
+        )
+    if reply["kind"] == "error":
+        raise OSError(f"the device refused sync_pulse ({_error_text(reply)})")
+    return reply
+
+
 @dataclass(frozen=True)
 class DeviceRun:
     """Outcome of one session decided on the device.
@@ -271,6 +299,8 @@ def drive_device(
     reopen: Callable[[], Port] | None = None,
     reconnect_interval: float = 0.5,
     on_status: Callable[[DeviceStatus], None] | None = None,
+    sync_pulses: SyncPulses | None = None,
+    on_sync_pulse: Callable[[SyncPulse], None] | None = None,
 ) -> DeviceRun:
     """Load ``schedule`` on the device, run until ``reinforcers``, and fetch its report.
 
@@ -284,6 +314,12 @@ def drive_device(
     edge in order, and ``on_status`` what else happened (see
     :class:`DeviceStatus`). Raises :class:`DeviceUnsupportedError` before
     anything starts when the device cannot decide the schedule.
+
+    With ``sync_pulses`` the device also sends sync pulses to other recording
+    devices during the session, and ``on_sync_pulse`` receives each of them,
+    in order with the events. A device that cannot is not started
+    (:class:`OSError`). A device that restarts during the session sends none
+    until it is told to again. By default there are none.
 
     Only the number of reinforcers and ``max_duration`` (host clock) end the
     session. A device that stops earlier, or restarts, is listened to until
@@ -322,6 +358,8 @@ def drive_device(
         )
         firmware = loaded.get("firmware")
         firmware = None if firmware is None else str(firmware)
+        if sync_pulses is not None:
+            configure_sync_pulses(port, sync_pulses, clock=clock)
         _send(port, {"cmd": "start"})
         host_start = clock()
         started = _await(port, clock, {"started", "error"}, _REPLY_TIMEOUT_S)
@@ -340,6 +378,7 @@ def drive_device(
             now=host_start,
             on_event=on_event,
             on_status=on_status,
+            on_sync_pulse=on_sync_pulse,
         )
         loop = _Loop(port, clock, session, reconnect_interval, report_timeout)
         loop.run(host_start + max_duration)

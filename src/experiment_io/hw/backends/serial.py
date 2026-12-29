@@ -20,6 +20,7 @@ Wire format
 Device -> host (one JSON object per line)::
 
     {"op": <int>, "ts": <float>, "kind": "response"}
+    {"kind": "sync_pulse", "id": <int>, "ts": <float>}    (when asked for)
 
 Host -> device (one JSON object per line)::
 
@@ -51,6 +52,7 @@ from typing import Any, Protocol
 
 from ...drain import drain
 from ...errors import PORT_ERRORS, DeviceDisconnected, raise_port_error
+from ...sync_pulse import SyncPulse, pulse_from_line
 from ..protocols import ResponseSample
 
 logger = logging.getLogger(__name__)
@@ -63,13 +65,22 @@ class _LineStream(Protocol):
 
 
 class _ResponseReader:
-    """The one reader of a stream: turns its lines into response samples."""
+    """The one reader of a stream: turns its lines into response samples.
+
+    ``on_sync_pulse`` receives the device's ``sync_pulse`` lines while the
+    stream is read. Without it they are skipped, like any other kind.
+    """
 
     def __init__(
-        self, stream: _LineStream, *, reopen: Callable[[], _LineStream] | None = None
+        self,
+        stream: _LineStream,
+        *,
+        reopen: Callable[[], _LineStream] | None = None,
+        on_sync_pulse: Callable[[SyncPulse], None] | None = None,
     ) -> None:
         self.stream = stream
         self.reopen = reopen
+        self._on_sync_pulse = on_sync_pulse
         self._partial: bytes | str = ""
         self._failure: DeviceDisconnected | None = None
 
@@ -140,6 +151,10 @@ class _ResponseReader:
                     "%s: skipping non-object payload: %r", type(self).__name__, payload
                 )
                 continue
+            if payload.get("kind") == "sync_pulse" and self._on_sync_pulse is not None:
+                pulse = pulse_from_line(payload)
+                if pulse is not None:
+                    self._on_sync_pulse(pulse)
             if payload.get("kind") != "response":
                 continue
             try:
@@ -170,6 +185,7 @@ class SerialOperandum(_ResponseReader):
 
     It drops the lines of other operanda. When the stream carries several
     that are all used, read it with :class:`MultiSerialOperandum` instead.
+    ``on_sync_pulse`` receives the device's ``sync_pulse`` lines.
     """
 
     def __init__(
@@ -178,8 +194,9 @@ class SerialOperandum(_ResponseReader):
         operandum_index: int,
         *,
         reopen: Callable[[], _LineStream] | None = None,
+        on_sync_pulse: Callable[[SyncPulse], None] | None = None,
     ) -> None:
-        super().__init__(stream, reopen=reopen)
+        super().__init__(stream, reopen=reopen, on_sync_pulse=on_sync_pulse)
         self.operandum_index = operandum_index
 
     def _accepts(self, op: int) -> bool:
@@ -201,7 +218,8 @@ class MultiSerialOperandum(_ResponseReader):
     one for each ``op`` from 0 to ``n_operanda - 1``. Pair each with a
     :class:`SerialReinforcer` of the same index. Lines with another ``op`` are
     dropped, with one warning for each such ``op``. Reconnecting keeps the
-    responses that were read and not returned yet.
+    responses that were read and not returned yet. ``on_sync_pulse`` receives
+    the device's ``sync_pulse`` lines, each once.
     """
 
     def __init__(
@@ -210,10 +228,11 @@ class MultiSerialOperandum(_ResponseReader):
         n_operanda: int,
         *,
         reopen: Callable[[], _LineStream] | None = None,
+        on_sync_pulse: Callable[[SyncPulse], None] | None = None,
     ) -> None:
         if n_operanda < 1:
             raise ValueError(f"n_operanda must be >= 1, got {n_operanda}")
-        super().__init__(stream, reopen=reopen)
+        super().__init__(stream, reopen=reopen, on_sync_pulse=on_sync_pulse)
         self.n_operanda = n_operanda
         # Read but not returned yet, in the order of arrival.
         self._waiting: list[ResponseSample] = []

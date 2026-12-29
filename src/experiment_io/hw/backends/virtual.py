@@ -15,9 +15,11 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from ...sync_pulse import SyncPulse, SyncPulses
 from ..protocols import ResponseSample
 
 # ---------------------------------------------------------------------------
@@ -41,6 +43,39 @@ class ManualClock:
 
     def advance(self, seconds: float) -> float:
         self.now += seconds
+        return self.now
+
+
+class SyncPulseClock(ManualClock):
+    """A :class:`ManualClock` that reports the sync pulses a device would send.
+
+    Nothing is put out. Whenever the clock passes an onset, ``on_sync_pulse``
+    is called with the clock standing at that onset, before whatever happens
+    at the time it is advanced to. The first interval begins at ``now``.
+    """
+
+    def __init__(
+        self,
+        sync_pulses: SyncPulses,
+        on_sync_pulse: Callable[[SyncPulse], None],
+        now: float = 0.0,
+    ) -> None:
+        super().__init__(now)
+        self._start = now
+        self._on_sync_pulse = on_sync_pulse
+        self._intervals = sync_pulses.intervals_us()
+        self._elapsed_us = next(self._intervals)
+        self._id = 1
+
+    def advance(self, seconds: float) -> float:
+        target = self.now + seconds
+        while (onset := self._start + self._elapsed_us / 1e6) <= target:
+            self.now = onset
+            pulse = SyncPulse(id=self._id, device_time=onset, ts=onset)
+            self._id += 1
+            self._elapsed_us += next(self._intervals)
+            self._on_sync_pulse(pulse)
+        self.now = target
         return self.now
 
 
@@ -1094,6 +1129,7 @@ class RecordingReinforcer:
 
 __all__ = [
     "ManualClock",
+    "SyncPulseClock",
     "VirtualSubject",
     "ScallopSubject",
     "SpacedRespondingSubject",

@@ -17,6 +17,7 @@ The session itself comes from session-runner (`SessionRunner`), which drives exp
 - With `ManualClock` the loop advances virtual time instead of sleeping; when no response arrives it calls `handle_tick`, so time-based schedules and time limits are evaluated. `max_duration` and `max_steps` bound the loop.
 - `pyserial` is optional and imported lazily; serial backends accept any stream with `readline` / `write` / `flush`, so tests can use `io.StringIO`.
 - Session time is the host `clock` alone: `drive` gives each response `clock()` at hand-over, and the device's own time stays in `ResponseSample.timestamp` (pass `on_response` to record it; a driver whose response methods take a `device_time` keyword, such as `SessionRunner`, also receives it there). The device's clock does not have to be aligned with the host's.
+- Sync pulses for other recording devices (electrophysiology, photometry, cameras) come from the device: `SyncPulses` holds the settings, `drive_device(sync_pulses=..., on_sync_pulse=...)` or `configure_sync_pulses` + `SerialOperandum(on_sync_pulse=...)` receives them, and `SyncPulseClock` stands in for the device in simulations. Off by default. Do not send a command per pulse from the host; its write delay would be in the pulse times.
 
 ## Why not a 50-line hand-written hardware loop?
 

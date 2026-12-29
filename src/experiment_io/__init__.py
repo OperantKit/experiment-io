@@ -24,6 +24,7 @@ from .connection import (
 )
 from .driver import SessionDriverLike, drive
 from .errors import DeviceDisconnected
+from .sync_pulse import SyncPulse, SyncPulses
 
 __all__ = [
     "ConnectionEvent",
@@ -32,6 +33,8 @@ __all__ = [
     "PortReconnected",
     "ReinforcerUndelivered",
     "SessionDriverLike",
+    "SyncPulse",
+    "SyncPulses",
     "__version__",
     "drive",
     "host_clock",

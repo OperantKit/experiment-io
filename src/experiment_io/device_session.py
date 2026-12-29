@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from .errors import DeviceDisconnected
+from .sync_pulse import SyncPulse, pulse_from_line
 
 EVENT_KINDS = ("response", "reinforcer_start", "reinforcer_end")
 # How far the device's clock may be from the host's between two lines and
@@ -87,10 +88,12 @@ class DeviceSession:
         now: float,
         on_event: Callable[[DeviceEvent], None] | None,
         on_status: Callable[[DeviceStatus], None] | None,
+        on_sync_pulse: Callable[[SyncPulse], None] | None = None,
     ) -> None:
         self._target = target
         self._on_event = on_event if on_event is not None else lambda _event: None
         self._on_status = on_status if on_status is not None else lambda _status: None
+        self._on_sync_pulse = on_sync_pulse if on_sync_pulse is not None else lambda _pulse: None
         self._host_start = now
         self._session_start = session_start
         # Session time = the device's clock + offset, and never goes back.
@@ -137,7 +140,7 @@ class DeviceSession:
         seq = data.get("seq")
         lines_missing = self._number(seq) if isinstance(seq, int) else None
         kind = data.get("kind")
-        if kind not in (*EVENT_KINDS, "started", "stopped") or "ts" not in data:
+        if kind not in (*EVENT_KINDS, "started", "stopped", "sync_pulse") or "ts" not in data:
             return
         device_time = float(data["ts"])
         restarted = self._clock_restarted(device_time, now, in_sequence=lines_missing == 0)
@@ -157,6 +160,10 @@ class DeviceSession:
             self._status("started", ts, now, device_time=device_time)
         if kind in EVENT_KINDS:
             self._event(str(kind), ts, data, device_time, now)
+        elif kind == "sync_pulse":
+            pulse = pulse_from_line(data, ts)
+            if pulse is not None:
+                self._on_sync_pulse(pulse)
         elif kind == "stopped":
             count = data.get("n_reinforcers")
             if isinstance(count, int):
