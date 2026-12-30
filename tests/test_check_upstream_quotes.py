@@ -14,7 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "check_upstream_quotes.py"
-READMES = ("README.md", "README.ja.md")
+PAGES = ("docs/en/session-time.md", "docs/ja/session-time.md")
 
 
 def _load() -> ModuleType:
@@ -47,20 +47,20 @@ def _upstream(module: ModuleType) -> Callable[[str], list[str]]:
 
 
 def _copy(tmp_path: Path, old: str, new: str) -> str:
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    text = (ROOT / PAGES[0]).read_text(encoding="utf-8")
     assert text.count(old) == 1
-    copy = tmp_path / "README.md"
+    copy = tmp_path / "session-time.md"
     copy.write_text(text.replace(old, new), encoding="utf-8")
     return str(copy)
 
 
-def test_both_readmes_are_checked_by_default(
+def test_both_pages_are_checked_by_default(
     check: ModuleType, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert check.main([]) == 0
     out = capsys.readouterr().out
     assert "MISMATCH" not in out and "SKIP" not in out
-    for name in READMES:
+    for name in PAGES:
         for line in (63, 390, 569, 577, 578):
             assert any(
                 row.startswith("OK https://") and f" {line} ({name}:" in row
@@ -99,12 +99,12 @@ def test_a_link_broken_beyond_recognition_is_a_mismatch(
 ) -> None:
     copy = _copy(tmp_path, "https://github.com/pyserial", "https://githab.com/pyserial")
     assert check.main([copy]) == 1
-    assert "MISMATCH README.md does not cite pyserial/pyserial" in capsys.readouterr().out
+    assert "MISMATCH session-time.md does not cite pyserial/pyserial" in capsys.readouterr().out
 
 
 def test_other_documents_may_cite_a_part_of_the_quotes(check: ModuleType, tmp_path: Path) -> None:
     doc = tmp_path / "notes.md"
-    link = next(link for link in check.links(ROOT / "README.md") if link.url.endswith("#L63"))
+    link = next(link for link in check.links(ROOT / PAGES[0]) if link.url.endswith("#L63"))
     doc.write_text(f"{link.url}\n", encoding="utf-8")
     assert check.main([str(doc)]) == 0
 

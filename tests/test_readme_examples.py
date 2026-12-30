@@ -1,6 +1,6 @@
-"""Execute every ```python block in the READMEs and compare what it prints with its comments.
+"""Execute every ```python block in the READMEs and docs pages and compare what it prints with its comments.
 
-Blocks of one README run in order in a shared namespace inside a temporary
+Blocks of one page run in order in a shared namespace inside a temporary
 directory. A block whose first line starts with ``# requires`` needs external
 hardware or binaries and is skipped.
 """
@@ -16,6 +16,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 READMES = ("README.md", "README.ja.md")
+PAGES = tuple(
+    f"docs/{lang}/{page}.md" for lang in ("en", "ja") for page in ("parts", "sync-pulses")
+)
 _BLOCK = re.compile(r"```python\n(.*?)```", re.DOTALL)
 
 
@@ -49,7 +52,7 @@ def _documented_output(code: str) -> list[str]:
     return expected
 
 
-@pytest.mark.parametrize("name", READMES)
+@pytest.mark.parametrize("name", READMES + PAGES)
 def test_readme_examples_run(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     blocks = _blocks(name)
     assert blocks

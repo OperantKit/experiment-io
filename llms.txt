@@ -40,7 +40,12 @@ Session time is the host clock passed to `drive`: each response is given `clock(
 
 ## Docs
 
-- [README](https://github.com/OperantKit/experiment-io/blob/main/README.md): backends, example, why not to hand-roll a hardware loop, wire formats
+- [README](https://github.com/OperantKit/experiment-io/blob/main/README.md): definition, guarantees, interface, scope
+- [Devices and virtual subjects](https://github.com/OperantKit/experiment-io/blob/main/docs/en/parts.md): every device and subject, two-lever example
+- [Serial devices and HIL programs](https://github.com/OperantKit/experiment-io/blob/main/docs/en/serial-and-hil.md): wire formats, lost ports
+- [Decision on the device](https://github.com/OperantKit/experiment-io/blob/main/docs/en/device-decision.md): `drive_device`
+- [Session time](https://github.com/OperantKit/experiment-io/blob/main/docs/en/session-time.md): which clock the session uses
+- [Sync pulses](https://github.com/OperantKit/experiment-io/blob/main/docs/en/sync-pulses.md): `SyncPulses`
 - [AGENTS.md](https://github.com/OperantKit/experiment-io/blob/main/AGENTS.md): when to use this package and what not to do
 
 ## Related packages

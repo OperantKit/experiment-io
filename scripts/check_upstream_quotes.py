@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
 """
-Check that the upstream source lines cited in the READMEs say what they are cited for.
+Check that the upstream source lines cited in docs/*/session-time.md say what they are cited for.
 
 Every link of the form ``https://github.com/<owner>/<repo>/blob/<commit>/<path>#L<n>``
 (or ``#L<n>-L<m>``) is looked up in QUOTES, the file is downloaded from
 raw.githubusercontent.com at that commit, and the cited lines are compared with
 the expected text. Line numbers in the link text have to agree with the URL,
-and each README has to cite every line in QUOTES.
+and each of the two pages has to cite every line in QUOTES.
 Links to this organization's own repositories are ignored.
 
 The links name a commit, so this checks the citation; it does not follow later
 commits of the upstream file. After moving a citation to another commit or line,
 update QUOTES to the line the sentence relies on.
 
-    python scripts/check_upstream_quotes.py            # README.md and README.ja.md
+    python scripts/check_upstream_quotes.py            # docs/en and docs/ja session-time.md
     python scripts/check_upstream_quotes.py FILE ...   # other documents
 
 Exit status:
   0  -- no mismatch. Lines that could not be downloaded (no network, rate limit,
         server error) are reported as SKIP and do not count as a mismatch.
   1  -- a cited line differs, the file does not exist at that commit, a link has
-        no commit hash or no entry in QUOTES, a document cites nothing, or a README
+        no commit hash or no entry in QUOTES, a document cites nothing, or one of the two pages
         does not cite a line in QUOTES.
 """
 
@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCUMENTS = ("README.md", "README.ja.md")
+DOCUMENTS = ("docs/en/session-time.md", "docs/ja/session-time.md")
 OWN_ORGANIZATION = "OperantKit"
 TIMEOUT_SECONDS = 20
 MISSING_STATUS = (404, 410)
@@ -88,13 +88,20 @@ class Report:
         print(f"{status} {message}")
 
 
+def _name(document: Path) -> str:
+    """The path from the repository root, or the file name of a document outside it."""
+    if document.is_relative_to(ROOT):
+        return document.relative_to(ROOT).as_posix()
+    return document.name
+
+
 def links(document: Path) -> Iterator[Link]:
     text = document.read_text(encoding="utf-8")
     for number, row in enumerate(text.split("\n"), start=1):
         for match in _LINK.finditer(row):
             if match["owner"] != OWN_ORGANIZATION:
                 yield Link(
-                    f"{document.name}:{number}", match["url"].rstrip(".,;"), match["label"] or ""
+                    f"{_name(document)}:{number}", match["url"].rstrip(".,;"), match["label"] or ""
                 )
 
 
@@ -170,13 +177,13 @@ def main(argv: list[str]) -> int:
     for document in documents:
         found = list(links(document))
         if not found:
-            report.add("MISMATCH", f"{document.name} cites no upstream source")
+            report.add("MISMATCH", f"{_name(document)} cites no upstream source")
         cited: set[Line] = set()
         for link in found:
             cited |= check_link(link, download, report)
-        if document.name in DOCUMENTS:
+        if document.name in {Path(name).name for name in DOCUMENTS}:
             for repo, path, number in sorted(_all_lines() - cited):
-                report.add("MISMATCH", f"{document.name} does not cite {repo} {path} {number}")
+                report.add("MISMATCH", f"{_name(document)} does not cite {repo} {path} {number}")
     print(", ".join(f"{count} {status.lower()}" for status, count in report.counts.items()))
     return 1 if report.counts["MISMATCH"] else 0
 

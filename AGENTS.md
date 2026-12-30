@@ -46,4 +46,4 @@ Use behavior-analytic terms: *reinforcer* (not "reward"), *discriminative stimul
 
 - Python 3.11+. Create the environment with `python -m venv .venv` and `.venv/bin/python -m pip install -e ".[dev]"`; run `.venv/bin/pytest`.
 - `README.md` (English) is canonical; keep `README.ja.md` in sync in the same commit.
-- Every `python` code block in the READMEs is executed in order by `tests/test_readme_examples.py`, except blocks whose first line starts with `# requires` (they need hardware or an external binary).
+- Every `python` code block in the READMEs, `docs/*/parts.md` and `docs/*/sync-pulses.md` is executed in order by `tests/test_readme_examples.py`, except blocks whose first line starts with `# requires` (they need hardware or an external binary).
