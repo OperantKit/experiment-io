@@ -125,6 +125,7 @@ pytest
 
 - [装置と模擬の被験体](docs/ja/parts.md)
 - [シリアルの装置と HIL](docs/ja/serial-and-hil.md)
+- [装置との通信形式](https://github.com/OperantKit/contingency-rs/blob/main/docs/ja/apparatus-wire.md) (contingency-rs): `HilBridge` がやりとりするメッセージ
 - [AI のコーディングエージェント向けの案内](AGENTS.md)
 
 MIT ライセンス。[LICENSE](LICENSE)

@@ -40,23 +40,40 @@ lever = SerialOperandum(port, operandum_index=0, reopen=reopen)
 feeder = SerialReinforcer(port, operandum_index=0, reopen=reopen)
 ```
 
-HIL のプログラム。標準入力と標準出力の 1 行に JSON オブジェクト 1 つ:
+## 別のプロセスで動く装置
 
-```text
-host -> program  {"cmd": "start", "session_id": "..."}
-                 {"cmd": "reinforcer", "op": 0, "duration": 3.0}
-                 {"cmd": "stop"}
-program -> host  {"event": "ready", "ts": 0.0}
-                 {"event": "response", "op": 0, "ts": 1.25}
-                 {"event": "reinforcer_done", "op": 0, "ts": 4.25}
-                 {"event": "error", "msg": "..."}
-```
-
-時刻 (`ts`) は装置自身の時計の秒です。[セッションの時刻](session-time.md) を参照してください。`HilBridge` に起動するプログラムを渡すには、`binary=` か環境変数 `OPERANTKIT_HIL_BINARY` を使います。
+`HilBridge` は、装置の役をするプログラムとやりとりします。模擬の装置でも、実際の機材を動かすプログラムでもかまいません。スケジュールはホストが動かします。メッセージは contingency-rs の[装置との通信形式](https://github.com/OperantKit/contingency-rs/blob/main/docs/ja/apparatus-wire.md)で、1 行に JSON オブジェクト 1 つです。contingency-rs の `contingency-hil` は、機材を使わずに、ファイルに並べた反応を知らせるプログラムです。
 
 ```python
-# requires a HIL program that speaks the protocol above
+# requires the contingency-hil program
+from experiment_io import drive, host_clock
 from experiment_io.hw.backends.hil_bridge import HilBridge
 
-bridge = HilBridge(binary="/path/to/hil-program")
+clock = host_clock()
+bridge = HilBridge(
+    binary="/path/to/contingency-hil",
+    args=["--operandum", "left", "--operandum", "right", "--responses", "responses.jsonl"],
+    operanda=["left", "right"],
+    clock=clock,
+)
+bridge.start()
+runner.start(start_time=clock())
+drive(runner, bridge.split(), bridge.reinforcers(), clock)
 ```
+
+- `operanda` は、プログラムが使うオペランダムの名前です。セッションのオペランダムの番号の順に並べます。ほかの名前の反応は捨て、名前ごとに 1 回警告します。
+- `channel` は強化子を提示する装置の名前で、指定しなければ `"food"` です。オペランダムごとに装置を分けるときはリストで渡します。
+- `start()` は、プログラムが `ready` を返すと戻り、10 秒 (`timeout`) 返らなければ `TimeoutError` になります。起動に 1 秒以上かかることがあるので、セッションはその後に始めてください。
+- セッションが終わると、`drive` がプログラムを終わらせます。`drive` を使わないときは `bridge.stop()` を呼びます。
+- `binary` を省くと、環境変数 `OPERANTKIT_HIL_BINARY` のプログラム、それも無ければ `PATH` にある `contingency-hil` を起動します。
+- プログラムが送る `error` はエラーとしてログに残り、セッションは続きます。セッション中にプログラムが終わるか接続を閉じると、`drive` は `DeviceDisconnected` で止まります。`HilBridge` に `reopen` はありません。
+
+TCP の接続の先にあるプログラムも使えます。読む側と書く側の 2 つを渡します。
+
+```python
+# requires an apparatus that listens on the port
+sock = socket.create_connection(("127.0.0.1", 7788))
+bridge = HilBridge(reader=sock.makefile("rb"), writer=sock.makefile("wb"), operanda=["left", "right"])
+```
+
+プログラムが送る時刻は、プログラム自身の時計の値です。[セッションの時刻](session-time.md)を参照してください。

@@ -40,23 +40,40 @@ lever = SerialOperandum(port, operandum_index=0, reopen=reopen)
 feeder = SerialReinforcer(port, operandum_index=0, reopen=reopen)
 ```
 
-HIL program, one JSON object per line on its standard input and output:
+## An apparatus in another process
 
-```text
-host -> program  {"cmd": "start", "session_id": "..."}
-                 {"cmd": "reinforcer", "op": 0, "duration": 3.0}
-                 {"cmd": "stop"}
-program -> host  {"event": "ready", "ts": 0.0}
-                 {"event": "response", "op": 0, "ts": 1.25}
-                 {"event": "reinforcer_done", "op": 0, "ts": 4.25}
-                 {"event": "error", "msg": "..."}
-```
-
-Timestamps (`ts`) are seconds from the device's own clock; see [Session time](session-time.md). Give `HilBridge` the program to start with `binary=` or the `OPERANTKIT_HIL_BINARY` environment variable:
+`HilBridge` talks to a program that stands for the apparatus: a simulated one, or one that operates the hardware itself. The host runs the schedule. The messages are those of the [apparatus wire format](https://github.com/OperantKit/contingency-rs/blob/main/docs/en/apparatus-wire.md) of contingency-rs, one JSON object per line. Its `contingency-hil` is such a program, without hardware, that reports the responses listed in a file.
 
 ```python
-# requires a HIL program that speaks the protocol above
+# requires the contingency-hil program
+from experiment_io import drive, host_clock
 from experiment_io.hw.backends.hil_bridge import HilBridge
 
-bridge = HilBridge(binary="/path/to/hil-program")
+clock = host_clock()
+bridge = HilBridge(
+    binary="/path/to/contingency-hil",
+    args=["--operandum", "left", "--operandum", "right", "--responses", "responses.jsonl"],
+    operanda=["left", "right"],
+    clock=clock,
+)
+bridge.start()
+runner.start(start_time=clock())
+drive(runner, bridge.split(), bridge.reinforcers(), clock)
 ```
+
+- `operanda` are the names that the program uses, in the order of the operandum indices of the session. A response on another name is dropped, with one warning for each name.
+- `channel` is the device that presents the reinforcers, `"food"` unless you name another; give a list for one device per operandum.
+- `start()` returns when the program has answered `ready`, or raises `TimeoutError` after 10 s (`timeout`). Start the session after it: a program can take a second or more to come up.
+- `drive` ends the program when the session is over. If you do not use `drive`, call `bridge.stop()`.
+- Without `binary`, the program is the one that the `OPERANTKIT_HIL_BINARY` environment variable names, or else `contingency-hil` on `PATH`.
+- An `error` from the program is logged as an error, and the session goes on. A program that ends or closes its stream during the session stops `drive` with `DeviceDisconnected`; `HilBridge` has no `reopen`.
+
+The program can also be on the other end of a TCP connection. Pass two streams, one to read and one to write:
+
+```python
+# requires an apparatus that listens on the port
+sock = socket.create_connection(("127.0.0.1", 7788))
+bridge = HilBridge(reader=sock.makefile("rb"), writer=sock.makefile("wb"), operanda=["left", "right"])
+```
+
+The times that the program sends are on its own clock; see [Session time](session-time.md).

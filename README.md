@@ -125,6 +125,7 @@ pytest
 
 - [Devices and simulated subjects](docs/en/parts.md)
 - [Serial devices and HIL](docs/en/serial-and-hil.md)
+- [Apparatus wire format](https://github.com/OperantKit/contingency-rs/blob/main/docs/en/apparatus-wire.md) (contingency-rs): the messages `HilBridge` exchanges
 - [Notes for AI coding agents](AGENTS.md)
 
 MIT License. [LICENSE](LICENSE)

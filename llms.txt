@@ -53,5 +53,5 @@ Session time is the host clock passed to `drive`: each response is given `clock(
 - [session-runner](https://github.com/OperantKit/session-runner): the session driver that `drive` feeds
 - [experiment-core](https://github.com/OperantKit/experiment-core): session state machine and event types
 - [contingency-py](https://github.com/OperantKit/contingency-py): reinforcement schedule engine
-- [contingency-rs](https://github.com/OperantKit/contingency-rs): Rust port of the engine; its HIL binary is the other side of `HilBridge`
+- [contingency-rs](https://github.com/OperantKit/contingency-rs): Rust port of the engine; its `contingency-hil` is an apparatus without hardware for `HilBridge`, and its docs describe the wire format
 - [session-recorder](https://github.com/OperantKit/session-recorder): writes the session events to OKL v1 files
