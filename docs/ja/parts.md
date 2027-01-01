@@ -49,6 +49,7 @@ print(runner.state_name, runner.component_responses, [len(f.calls) for f in feed
 | | `ScallopSubject` | 直前の強化子からの時間とともに反応率が上がります。FI では強化後休止 (PRP) のあとに反応が加速します |
 | | `SpacedRespondingSubject` | どの反応間時間 (IRT) が強化されるかで IRT が形作られます |
 | | `IrtCopyistSubject` | 強化された IRT を写します (Tanno & Silberberg, 2012) |
+| | `MagnitudeSensitiveSubject` | 一つ前の強化間間隔で休止と走行の速さが決まり、強化子の長さで強化子 1 回が反応を活性化する時間が決まります (Bradshaw & Killeen, 2012; Rickard et al., 2009 に基づく)。比率の要求数は知りません。長さ 0 の強化子のあとは 1 回だけ反応して止まるので、強化子の数だけでなく時間の終了条件も付け、`drive` の `max_steps` × `poll_interval` をその時間より長くしてください |
 | | `MprSubject` | 得た強化率、スケジュールの結合 (`("FR", n)`、`("VR", n)`、`"interval"` のどれかを実験者が渡します)、反応にかかる時間で反応率が決まります (Killeen の強化の数理原理、MPR)。強化子のあとに直前の強化間間隔の一定の割合だけ反応を止める休止を付けられます。既定は原典の公表値です (VR のラット、Killeen & Sitomer, 2003。FI のハト、Killeen, 2023) |
 | | `MatchingSubject` | 局所的な強化率が高いオペランダムへ反応を移します (逐次改良; Herrnstein & Vaughan, 1980) |
 | | `RaCSubject` | 2 つのオペランダム (標的・代替) を、選択としての再燃 (Resurgence as Choice) で反応します。選択肢の価値はセッションごとの強化率の履歴を時間で重みづけた平均で、代替を消去すると標的の反応が戻ります (再燃)。既定は原典の模擬に使われた値です (Shahan & Craig, 2017) |
@@ -65,7 +66,9 @@ print(runner.state_name, runner.component_responses, [len(f.calls) for f in feed
 ## 参考文献
 
 - Baum, W. M. (1993). Performances on ratio and interval schedules of reinforcement: Data and theory. *Journal of the Experimental Analysis of Behavior*, 59(2), 245–264. https://doi.org/10.1901/jeab.1993.59-245
+- Bradshaw, C. M., & Killeen, P. R. (2012). A theory of behaviour on progressive ratio schedules, with applications in behavioural pharmacology. *Psychopharmacology*, 222(4), 549–564. https://doi.org/10.1007/s00213-012-2771-4
 - Catania, A. C., Matthews, T. J., Silverman, P. J., & Yohalem, R. (1977). Yoked variable-ratio and variable-interval responding in pigeons. *Journal of the Experimental Analysis of Behavior*, 28(2), 155–161. https://doi.org/10.1901/jeab.1977.28-155
 - Herrnstein, R. J., & Vaughan, W. (1980). Melioration and behavioral allocation. In J. E. R. Staddon (Ed.), *Limits to action: The allocation of individual behavior* (pp. 143-176). Academic Press.
+- Rickard, J. F., Body, S., Zhang, Z., Bradshaw, C. M., & Szabadi, E. (2009). Effect of reinforcer magnitude on performance maintained by progressive-ratio schedules. *Journal of the Experimental Analysis of Behavior*, 91(1), 75–87. https://doi.org/10.1901/jeab.2009.91-75
 - Shahan, T. A., & Craig, A. R. (2017). Resurgence as choice. *Behavioural Processes*, 141, 100–127. https://doi.org/10.1016/j.beproc.2016.10.006
 - Tanno, T., & Silberberg, A. (2012). The copyist model of response emission. *Psychonomic Bulletin & Review*, 19(5), 759–778. https://doi.org/10.3758/s13423-012-0267-1

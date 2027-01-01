@@ -378,7 +378,9 @@ class MagnitudeSensitiveSubject:
     interaction. The reinforcer duration enters only through
     ``activation``. A zero-duration reinforcer gives zero activation: the
     pause is still emitted, after which the run IRT is infinite (the
-    subject stops responding).
+    subject stops responding). A session that ends only on a number of
+    reinforcers then never ends, so give it a time limit as well, and
+    ``drive`` a ``max_steps`` times ``poll_interval`` that covers it.
 
     The pause and run terms follow the real-time form of the theory of
     progressive-ratio performance in Bradshaw and Killeen (2012), where
@@ -1167,8 +1169,10 @@ class VirtualOperandum:
 
     On each ``poll()`` call, advances the supplied ``ManualClock`` by
     one IRT drawn from the underlying subject and returns a single
-    ``ResponseSample`` at the new clock time. Reinforcer deliveries are
-    forwarded to subjects that define ``freeze_for_reinforcer``.
+    ``ResponseSample`` at the new clock time. An infinite IRT means the
+    subject has stopped responding: ``poll()`` returns no sample and leaves
+    the clock where it is. Reinforcer deliveries are forwarded to subjects
+    that define ``freeze_for_reinforcer``.
     """
 
     def __init__(
@@ -1183,6 +1187,8 @@ class VirtualOperandum:
 
     def poll(self) -> list[ResponseSample]:
         irt = self.subject.next_irt()
+        if math.isinf(irt):
+            return []
         ts = self.clock.advance(irt)
         return [
             ResponseSample(operandum_index=self.operandum_index, timestamp=ts)

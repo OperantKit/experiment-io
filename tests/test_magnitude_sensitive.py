@@ -10,11 +10,22 @@ from __future__ import annotations
 import statistics
 
 import pytest
+from contingency.schedules import FR
+from experiment_core import (
+    InMemorySink,
+    ReinforcementCountExit,
+    ReinforcerStartEvent,
+    ResponseEvent,
+    TimeLimitExit,
+)
+from session_runner import SessionConfig, SessionRunner
 
+from experiment_io import drive
 from experiment_io.hw import Operandum
 from experiment_io.hw.backends.virtual import (
     MagnitudeSensitiveSubject,
     ManualClock,
+    RecordingReinforcer,
     VirtualOperandum,
 )
 
@@ -135,6 +146,46 @@ def test_zero_duration_reinforcer_stops_the_run() -> None:
     pause = subject.next_irt()
     assert 0 < pause < float("inf")
     assert subject.next_irt() == float("inf")
+
+
+@pytest.mark.parametrize("count_exit", [False, True])
+def test_stopped_subject_produces_no_response_and_no_reinforcer(count_exit: bool) -> None:
+    clock = ManualClock()
+    exit_condition = ReinforcementCountExit(count=3) if count_exit else TimeLimitExit(limit=600.0)
+    runner = SessionRunner(
+        SessionConfig(name="stopped", schedule=FR(5), exit_condition=exit_condition),
+        sink=InMemorySink(),
+        clock=clock,
+    )
+    runner.start(start_time=clock())
+    feeder = RecordingReinforcer(0)
+
+    def run() -> None:
+        drive(
+            runner,
+            [VirtualOperandum(0, MagnitudeSensitiveSubject(seed=0), clock)],
+            [feeder],
+            clock,
+            reinforcer_duration=0.0,
+            poll_interval=1.0,
+            max_steps=2_000,
+        )
+
+    if count_exit:
+        # The count is never reached, so only the step limit ends the loop.
+        with pytest.raises(RuntimeError, match="did not finish"):
+            run()
+    else:
+        run()
+        assert runner.is_finished
+        assert clock() == pytest.approx(600.0, abs=1.0)
+
+    events = runner.session.events
+    responses = [e for e in events if isinstance(e, ResponseEvent)]
+    assert len(responses) == 6  # five for the reinforcer, one ending the pause
+    assert sum(isinstance(e, ReinforcerStartEvent) for e in events) == 1
+    assert len(feeder.calls) == 1
+    assert all(e.timestamp < float("inf") for e in events)
 
 
 @pytest.mark.parametrize(

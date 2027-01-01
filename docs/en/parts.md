@@ -49,6 +49,7 @@ The faster responder (2 responses/s) produced 9 of the 10 reinforcers, each deli
 | | `ScallopSubject` | Response rate grows with time since the last reinforcer: a post-reinforcement pause followed by accelerated responding under FI |
 | | `SpacedRespondingSubject` | Interresponse times (IRTs) shaped by which IRTs are reinforced |
 | | `IrtCopyistSubject` | Copies the IRTs that were reinforced (Tanno & Silberberg, 2012) |
+| | `MagnitudeSensitiveSubject` | Pause and run speed set by the previous interreinforcer interval, with the reinforcer duration setting how long one reinforcer activates responding (after Bradshaw & Killeen, 2012; Rickard et al., 2009); knows nothing of the ratio requirement. After a reinforcer of duration 0 it makes one more response and stops, so give the session a time limit as well as a number of reinforcers, and a `max_steps` × `poll_interval` in `drive` that covers that limit |
 | | `MprSubject` | Response rate set by the obtained reinforcement rate, the coupling of the schedule (`("FR", n)`, `("VR", n)` or `"interval"`, passed by the experimenter) and the response time, after Killeen's Mathematical Principles of Reinforcement; optional pause of a fraction of the last interval after each reinforcer; published parameters by default (rats on VR, Killeen & Sitomer, 2003; pigeons on FI, Killeen, 2023) |
 | | `MatchingSubject` | Shifts responding toward the operandum with the higher local reinforcement rate (melioration; Herrnstein & Vaughan, 1980) |
 | | `RaCSubject` | Two operanda (target, alternative) responding by Resurgence as Choice: the values of the options are temporally weighted histories of the session reinforcement rates, so the target recovers when the alternative is extinguished (resurgence); published simulation parameters by default (Shahan & Craig, 2017) |
@@ -65,7 +66,9 @@ Under yoked VR and VI, `IrtCopyistSubject` reproduces the rate difference of Cat
 ## References
 
 - Baum, W. M. (1993). Performances on ratio and interval schedules of reinforcement: Data and theory. *Journal of the Experimental Analysis of Behavior*, 59(2), 245–264. https://doi.org/10.1901/jeab.1993.59-245
+- Bradshaw, C. M., & Killeen, P. R. (2012). A theory of behaviour on progressive ratio schedules, with applications in behavioural pharmacology. *Psychopharmacology*, 222(4), 549–564. https://doi.org/10.1007/s00213-012-2771-4
 - Catania, A. C., Matthews, T. J., Silverman, P. J., & Yohalem, R. (1977). Yoked variable-ratio and variable-interval responding in pigeons. *Journal of the Experimental Analysis of Behavior*, 28(2), 155–161. https://doi.org/10.1901/jeab.1977.28-155
 - Herrnstein, R. J., & Vaughan, W. (1980). Melioration and behavioral allocation. In J. E. R. Staddon (Ed.), *Limits to action: The allocation of individual behavior* (pp. 143-176). Academic Press.
+- Rickard, J. F., Body, S., Zhang, Z., Bradshaw, C. M., & Szabadi, E. (2009). Effect of reinforcer magnitude on performance maintained by progressive-ratio schedules. *Journal of the Experimental Analysis of Behavior*, 91(1), 75–87. https://doi.org/10.1901/jeab.2009.91-75
 - Shahan, T. A., & Craig, A. R. (2017). Resurgence as choice. *Behavioural Processes*, 141, 100–127. https://doi.org/10.1016/j.beproc.2016.10.006
 - Tanno, T., & Silberberg, A. (2012). The copyist model of response emission. *Psychonomic Bulletin & Review*, 19(5), 759–778. https://doi.org/10.3758/s13423-012-0267-1
