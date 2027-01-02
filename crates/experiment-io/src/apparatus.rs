@@ -209,6 +209,8 @@ pub trait Apparatus {
     fn poll(&mut self, now: f64, events: &mut Vec<ApparatusEvent>) -> Result<(), PortError>;
 
     /// Switch an output. `now` is the current time of the session's clock.
+    /// Call [`Apparatus::poll`] with the same time first: a link that works again
+    /// is used only after `poll` has handed over its return.
     ///
     /// After [`PortError::Down`] and [`PortError::WriteFailed`] the session goes
     /// on, and the command is not sent again later. The
