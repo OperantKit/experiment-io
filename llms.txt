@@ -46,6 +46,7 @@ Session time is the host clock passed to `drive`: each response is given `clock(
 - [Decision on the device](https://github.com/OperantKit/experiment-io/blob/main/docs/en/device-decision.md): `drive_device`
 - [Session time](https://github.com/OperantKit/experiment-io/blob/main/docs/en/session-time.md): which clock the session uses
 - [Sync pulses](https://github.com/OperantKit/experiment-io/blob/main/docs/en/sync-pulses.md): `SyncPulses`
+- [The apparatus interface in Rust](https://github.com/OperantKit/experiment-io/blob/main/docs/en/apparatus-interface.md): the crate `experiment-io`, without an implementation for a device
 - [AGENTS.md](https://github.com/OperantKit/experiment-io/blob/main/AGENTS.md): when to use this package and what not to do
 
 ## Related packages

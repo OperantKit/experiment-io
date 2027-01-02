@@ -55,6 +55,10 @@ source = "vcs"
 [tool.hatch.build.targets.wheel]
 packages = ["src/experiment_io"]
 
+[tool.hatch.build.targets.sdist]
+# The Rust workspace is not part of the Python package.
+exclude = ["/Cargo.toml", "/crates"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = [

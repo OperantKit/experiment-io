@@ -1,0 +1,13 @@
+[package]
+name = "experiment-io"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.84"
+description = "The interface of an experimental apparatus in Rust: responses in, named outputs on and off, and the state of the link, without dependencies."
+license = "MIT"
+repository = "https://github.com/OperantKit/experiment-io"
+publish = false
+
+[lib]
+name = "experiment_io"
+path = "src/lib.rs"

@@ -1,4 +1,5 @@
-# Clean-clone CI: install this package with its test extras and run pytest.
+# Clean-clone CI: install this package with its test extras and run pytest, and
+# test the Rust crate.
 name: test
 
 on:
@@ -73,6 +74,52 @@ jobs:
 
       - name: pytest
         run: python -m pytest -q
+
+  cargo-test:
+    name: cargo test (${{ matrix.os }}, ${{ matrix.toolchain }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        toolchain: [stable]
+        include:
+          # The rust-version of crates/experiment-io/Cargo.toml.
+          - os: ubuntu-latest
+            toolchain: "1.84"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.toolchain }}
+
+      - name: cargo test
+        run: cargo test
+
+  cargo-lint:
+    name: cargo fmt, clippy and dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+
+      - name: cargo fmt --check
+        run: cargo fmt --all --check
+
+      - name: cargo clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      # The tree of a crate without dependencies is the line of the crate itself.
+      - name: The crate has no dependencies
+        run: |
+          tree="$(cargo tree -p experiment-io --edges all --target all)"
+          echo "$tree"
+          test "$(echo "$tree" | wc -l)" -eq 1
 
   actionlint:
     name: actionlint

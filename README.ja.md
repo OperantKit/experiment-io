@@ -85,6 +85,10 @@ host -> device   {"cmd": "reinforcer", "op": 0, "duration": 3.0}
 
 強化の判定を装置に置くこともできる。判定がホストとの往復を待たない。[機器での判断](docs/ja/device-decision.md) 電気生理・フォトメトリ・カメラの記録とは、[同期パルス](docs/ja/sync-pulses.md)によって時刻を対応づける。
 
+## Rust
+
+[`crates/experiment-io`](crates/experiment-io) の crate は、Rust のプログラムのための装置のインタフェースである。反応、入・切できる名前つきの出力、接続の状態を定める。機材を使わない試験用の装置を含み、実際の装置につなぐ実装は含まない。[Rust の装置のインタフェース](docs/ja/apparatus-interface.md)
+
 ## 導入
 
 Python 3.11 以上を要する。
@@ -119,6 +123,7 @@ import 名は `experiment_io` である。本体は標準ライブラリのみ�
 ```bash
 pip install -e ".[test]"
 pytest
+cargo test               # Rust の crate
 ```
 
 ## 文書
@@ -126,6 +131,7 @@ pytest
 - [装置と模擬の被験体](docs/ja/parts.md)
 - [シリアルの装置と HIL](docs/ja/serial-and-hil.md)
 - [装置との通信形式](https://github.com/OperantKit/contingency-rs/blob/main/docs/ja/apparatus-wire.md) (contingency-rs): `HilBridge` がやりとりするメッセージ
+- [Rust の装置のインタフェース](docs/ja/apparatus-interface.md): crate の説明と、Python のパッケージの各部分との対応
 - [AI のコーディングエージェント向けの案内](AGENTS.md)
 
 MIT ライセンス。[LICENSE](LICENSE)

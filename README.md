@@ -85,6 +85,10 @@ host -> device   {"cmd": "reinforcer", "op": 0, "duration": 3.0}
 
 The decision to reinforce can also be placed on the device, where it does not wait for a round trip to the host. [Decisions on the device](docs/en/device-decision.md) Recordings from electrophysiology, photometry, and cameras are aligned in time through [sync pulses](docs/en/sync-pulses.md).
 
+## Rust
+
+The crate in [`crates/experiment-io`](crates/experiment-io) is the interface to an apparatus for programs in Rust: responses, named outputs that are switched on and off, and the state of the link. It has an apparatus without hardware for tests and no implementation for a device. [The apparatus interface in Rust](docs/en/apparatus-interface.md)
+
 ## Installation
 
 Python 3.11 or newer is required.
@@ -119,6 +123,7 @@ Sessions on serial devices can also be run from the command line with [operantki
 ```bash
 pip install -e ".[test]"
 pytest
+cargo test               # the Rust crate
 ```
 
 ## Documents
@@ -126,6 +131,7 @@ pytest
 - [Devices and simulated subjects](docs/en/parts.md)
 - [Serial devices and HIL](docs/en/serial-and-hil.md)
 - [Apparatus wire format](https://github.com/OperantKit/contingency-rs/blob/main/docs/en/apparatus-wire.md) (contingency-rs): the messages `HilBridge` exchanges
+- [The apparatus interface in Rust](docs/en/apparatus-interface.md): the crate, and what each part of the Python package is in it
 - [Notes for AI coding agents](AGENTS.md)
 
 MIT License. [LICENSE](LICENSE)

@@ -46,5 +46,7 @@ Use behavior-analytic terms: *reinforcer* (not "reward"), *discriminative stimul
 ## Working on this repository
 
 - Python 3.11+. Create the environment with `python -m venv .venv` and `.venv/bin/python -m pip install -e ".[dev]"`; run `.venv/bin/pytest`.
+- The Rust crate in `crates/experiment-io` (Rust 1.84+) is the interface to an apparatus and has no dependencies; run `cargo test`, `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check`. It uses no word for the role of an output in an experiment, which `tests/vocabulary.rs` checks. The Python package does not use it, and the wheel and the sdist leave it out.
+- `tests/fixtures/sync_pulses.tsv` is what the Python `SyncPulses` answers, and both languages are tested against it. After a change to it run `UPDATE_FIXTURES=1 pytest tests/test_sync_pulse_fixture.py`.
 - `README.md` (English) is canonical; keep `README.ja.md` in sync in the same commit.
 - Every `python` code block in the READMEs, `docs/*/parts.md` and `docs/*/sync-pulses.md` is executed in order by `tests/test_readme_examples.py`, except blocks whose first line starts with `# requires` (they need hardware or an external binary).
