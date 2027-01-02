@@ -99,7 +99,9 @@ pub enum ApparatusEvent {
         /// The number the apparatus gave the message.
         seq: Option<u64>,
     },
-    /// The apparatus started its program.
+    /// The apparatus started its program again, after it had stopped or
+    /// restarted. The first start is not an event but what
+    /// [`DecidingApparatus::start`] returns.
     RunStarted {
         /// When, on the clock of the apparatus.
         device_time: f64,
@@ -192,18 +194,34 @@ pub trait Apparatus {
     fn open(&mut self, clock: &mut dyn Clock) -> Result<(), PortError>;
 
     /// Append what has arrived to `events`, in the order in which it arrived.
-    /// Does not wait.
+    /// Does not wait. `now` is the current time of the session's clock.
     ///
     /// A failed link that is being opened again is not an error but
     /// [`ApparatusEvent::LinkDown`], after everything that arrived before it.
-    /// Every input and output in an event is a position in [`Apparatus::info`];
-    /// a message about any other is dropped.
+    ///
+    /// With an error nothing is appended. What arrived before a failure that
+    /// ends the session is handed over first, with `Ok`, and the next call
+    /// returns [`PortError::Lost`].
+    ///
+    /// Every input and output in an event is a position in [`Apparatus::info`].
+    /// A message about any other is dropped. The events of a link name only the
+    /// inputs and outputs in `info`, and are dropped when there is none.
     fn poll(&mut self, now: f64, events: &mut Vec<ApparatusEvent>) -> Result<(), PortError>;
 
-    /// Switch an output.
+    /// Switch an output. `now` is the current time of the session's clock.
     ///
     /// After [`PortError::Down`] and [`PortError::WriteFailed`] the session goes
-    /// on. The command is not sent again later.
+    /// on, and the command is not sent again later. The
+    /// [`ApparatusEvent::LinkDown`] of that link was handed over before, or the
+    /// next [`Apparatus::poll`] hands it over, after everything that arrived
+    /// before the failure. From `WriteFailed` to the
+    /// [`ApparatusEvent::LinkUp`] of the link, commands to its outputs return
+    /// `Down`.
+    ///
+    /// So a session that gets one of these two errors calls `poll` once more
+    /// and logs what comes before it logs the command that was not carried out.
+    /// Its log then has the order in which things happened: the responses that
+    /// arrived before, the failure of the link, the command.
     fn set_output(
         &mut self,
         now: f64,
@@ -211,7 +229,13 @@ pub trait Apparatus {
         command: OutputCommand,
     ) -> Result<(), PortError>;
 
-    /// Ask for sync pulses during the session that is started next.
+    /// Ask for sync pulses during the session that is about to begin.
+    ///
+    /// Call it after [`Apparatus::open`] and before the session begins: before
+    /// [`DecidingApparatus::start`] when the apparatus decides, and before the
+    /// first [`Apparatus::poll`] when the host does. Settings that do not pass
+    /// [`SyncPulses::check`] are answered with [`PortError::Refused`], and an
+    /// apparatus that sends no sync pulses answers [`PortError::Unsupported`].
     fn request_sync_pulses(
         &mut self,
         _pulses: &SyncPulses,

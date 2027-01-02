@@ -25,7 +25,7 @@ Rust 1.84 or newer is required. The crate is not on crates.io, and its API is no
 | `ScriptedApparatus` | An apparatus without hardware. Its events come from a list, and it keeps every command with the time of the call |
 | `SyncPulses` | The settings of [sync pulses](sync-pulses.md) |
 
-Responses and failures come in one list, so the order between them is known: what arrived before a link failed comes before `LinkDown`. An implementation opens a failed link again by itself and reports `LinkUp`. A command that could not be sent is not sent later.
+Responses and failures come in one list, so the order between them is known: what arrived before a link failed comes before `LinkDown`. An implementation opens a failed link again by itself and reports `LinkUp`. A command that could not be sent is not sent later. After such a command, one more `poll` hands over the responses that arrived before the failure and then, if the session has not seen it yet, the failure itself. The session can then log both before the command.
 
 ## Lights and a feeder on a scripted apparatus
 
@@ -120,9 +120,9 @@ The third column says who does it in Rust:
 | An `error` line of a program or device | `Fault` | crate |
 | The text lines of contingency-rs ([`serial_backend.rs`](https://github.com/OperantKit/contingency-rs/blob/main/src/hw/serial_backend.rs)) | `Pulse` is the line `D`, `On` and `Off` the line `S`. The implementation fills in the magnitude that `D` carries, and `device_time` is `None` | device |
 | **Sync pulses** | | |
-| `SyncPulses`, `intervals_us()` | `SyncPulses`, `intervals_us`: the same settings are refused, and the same seed gives the same intervals. The seed has to be given | crate |
+| `SyncPulses`, `intervals_us()` | `SyncPulses`, `intervals_us`: the same settings are refused, and the same seed gives the same intervals. None of the settings has a default: `mode`, `interval`, `width` and `seed` are all given | crate |
 | `SyncPulses.command()` | The implementation writes the settings in the form of its device | device |
-| `configure_sync_pulses` | `request_sync_pulses`, before the session | crate |
+| `configure_sync_pulses` | `request_sync_pulses`, after `open` and before the session begins | crate |
 | `SyncPulse`, `on_sync_pulse` | `ApparatusEvent::SyncPulse`. The session gives it its session time | crate |
 | `SyncPulseClock` | `SyncPulse` events in the script of a `ScriptedApparatus`, at the times from `intervals_us` | crate |
 | **[Decision on the device](device-decision.md)** | | |

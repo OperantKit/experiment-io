@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use crate::{Apparatus, ApparatusEvent, ApparatusInfo, Clock, Operation, OutputCommand, PortError};
 
 /// One call of [`Apparatus::set_output`] on a [`ScriptedApparatus`].
@@ -32,7 +34,7 @@ pub struct CommandRecord {
 pub struct ScriptedApparatus {
     info: ApparatusInfo,
     /// What has not happened yet, in the order of time.
-    script: Vec<(f64, ApparatusEvent)>,
+    script: VecDeque<(f64, ApparatusEvent)>,
     /// What happened and was not polled yet.
     arrived: Vec<ApparatusEvent>,
     /// The outputs on links that are down.
@@ -42,12 +44,14 @@ pub struct ScriptedApparatus {
 
 impl ScriptedApparatus {
     /// An apparatus to which each event happens at the session time beside it.
-    /// Events of one time arrive in the order of the list.
+    /// Events of one time arrive in the order of the list. An input or output
+    /// that `info` does not have is dropped, as [`Apparatus::poll`] says.
     pub fn new(info: ApparatusInfo, mut script: Vec<(f64, ApparatusEvent)>) -> Self {
+        script.retain_mut(|(_, event)| keep_known(&info, event));
         script.sort_by(|a, b| a.0.total_cmp(&b.0));
         Self {
             info,
-            script,
+            script: script.into(),
             arrived: Vec::new(),
             down: Vec::new(),
             commands: Vec::new(),
@@ -63,29 +67,35 @@ impl ScriptedApparatus {
     /// waits behind them.
     fn advance(&mut self, now: f64) {
         let mut unnoticed = Vec::new();
-        for (at, event) in std::mem::take(&mut self.script) {
-            let waits = at > now
-                || match &event {
-                    ApparatusEvent::LinkDown {
-                        outputs,
-                        operation: Operation::Write,
-                        ..
-                    } => {
-                        unnoticed.extend_from_slice(outputs);
-                        true
-                    }
-                    ApparatusEvent::LinkUp { outputs, .. } => {
-                        let before = unnoticed.len();
-                        unnoticed.retain(|output| !outputs.contains(output));
-                        unnoticed.len() < before
-                    }
-                    _ => false,
-                };
+        let mut waiting = Vec::new();
+        while self.script.front().is_some_and(|(at, _)| *at <= now) {
+            let Some((at, event)) = self.script.pop_front() else {
+                break;
+            };
+            let waits = match &event {
+                ApparatusEvent::LinkDown {
+                    outputs,
+                    operation: Operation::Write,
+                    ..
+                } => {
+                    unnoticed.extend_from_slice(outputs);
+                    true
+                }
+                ApparatusEvent::LinkUp { outputs, .. } => {
+                    let before = unnoticed.len();
+                    unnoticed.retain(|output| !outputs.contains(output));
+                    unnoticed.len() < before
+                }
+                _ => false,
+            };
             if waits {
-                self.script.push((at, event));
+                waiting.push((at, event));
             } else {
                 self.arrive(event);
             }
+        }
+        for entry in waiting.into_iter().rev() {
+            self.script.push_front(entry);
         }
     }
 
@@ -112,11 +122,10 @@ impl ScriptedApparatus {
         let failure = self
             .script
             .iter()
+            .take_while(|(at, _)| *at <= now)
             .enumerate()
-            .find_map(|(i, (at, event))| match event {
-                ApparatusEvent::LinkDown { outputs, cause, .. }
-                    if *at <= now && outputs.contains(&output) =>
-                {
+            .find_map(|(i, (_, event))| match event {
+                ApparatusEvent::LinkDown { outputs, cause, .. } if outputs.contains(&output) => {
                     Some((i, cause.clone()))
                 }
                 _ => None,
@@ -124,10 +133,28 @@ impl ScriptedApparatus {
         let Some((i, cause)) = failure else {
             return Ok(());
         };
-        let (_, event) = self.script.remove(i);
-        self.arrive(event);
-        self.advance(now); // the link may be open again already
+        if let Some((_, event)) = self.script.remove(i) {
+            self.arrive(event);
+        }
         Err(PortError::WriteFailed { cause })
+    }
+}
+
+/// Leave only the inputs and outputs of `info` in `event`, and say whether it is
+/// still about any.
+fn keep_known(info: &ApparatusInfo, event: &mut ApparatusEvent) -> bool {
+    match event {
+        ApparatusEvent::Response(sample) => sample.input < info.inputs.len(),
+        ApparatusEvent::OutputEdge { output, .. } => *output < info.outputs.len(),
+        ApparatusEvent::LinkDown {
+            inputs, outputs, ..
+        }
+        | ApparatusEvent::LinkUp { inputs, outputs } => {
+            inputs.retain(|input| *input < info.inputs.len());
+            outputs.retain(|output| *output < info.outputs.len());
+            !(inputs.is_empty() && outputs.is_empty())
+        }
+        _ => true,
     }
 }
 

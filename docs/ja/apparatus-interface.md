@@ -25,7 +25,7 @@ Rust 1.84 以上が要ります。crates.io には出していません。API �
 | `ScriptedApparatus` | 機材を使わない装置。出来事は台本 (時刻と出来事の一覧) のとおりに起き、受けた命令を、呼ばれた時刻と一緒に残す |
 | `SyncPulses` | [同期パルス](sync-pulses.md)の設定 |
 
-反応と接続の失敗は 1 本の列で届くので、その間の順序が分かります。接続が切れる前に届いた反応は、`LinkDown` より前に並びます。切れた接続を開き直すのは装置の実装で、つながると `LinkUp` を知らせます。送れなかった命令を、後から送り直すことはありません。
+反応と接続の失敗は 1 本の列で届くので、その間の順序が分かります。接続が切れる前に届いた反応は、`LinkDown` より前に並びます。切れた接続を開き直すのは装置の実装で、つながると `LinkUp` を知らせます。送れなかった命令を、後から送り直すことはありません。命令が送れなかったら、もう一度 `poll` を呼びます。失敗の前に届いていた反応と、まだ受け取っていなければ接続の失敗が、この順に届きます。それを先に記録し、そのあとで送れなかった命令を記録できます。
 
 ## 台本の装置で灯と給餌器を動かす
 
@@ -120,9 +120,9 @@ fn main() -> Result<(), PortError> {
 | プログラムや装置の `error` の行 | `Fault` | crate |
 | contingency-rs の文字の行 ([`serial_backend.rs`](https://github.com/OperantKit/contingency-rs/blob/main/src/hw/serial_backend.rs)) | `Pulse` は `D` の行、`On`・`Off` は `S` の行。`D` の行にある大きさは、実装が決めて書く。`device_time` は `None` | 装置 |
 | **同期パルス** | | |
-| `SyncPulses`・`intervals_us()` | `SyncPulses`・`intervals_us`。断る設定は同じで、同じ種からは同じ間隔が出る。種は必ず渡す | crate |
+| `SyncPulses`・`intervals_us()` | `SyncPulses`・`intervals_us`。断る設定は同じで、同じ種からは同じ間隔が出る。既定の値は無く、`mode`・`interval`・`width`・`seed` を全部渡す | crate |
 | `SyncPulses.command()` | 実装が、設定を自分の装置の形で書く | 装置 |
-| `configure_sync_pulses` | `request_sync_pulses`。セッションの前に呼ぶ | crate |
+| `configure_sync_pulses` | `request_sync_pulses`。`open` の後、セッションが始まる前に呼ぶ | crate |
 | `SyncPulse`・`on_sync_pulse` | `ApparatusEvent::SyncPulse`。セッションの時刻は、セッションが付ける | crate |
 | `SyncPulseClock` | `ScriptedApparatus` の台本に、`intervals_us` から求めた時刻で `SyncPulse` を並べる | crate |
 | **[機器での判断](device-decision.md)** | | |

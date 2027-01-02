@@ -42,16 +42,31 @@ fn every_nth_response(
     every: usize,
     until: f64,
 ) -> Result<Vec<String>, PortError> {
+    let mut rows = Vec::new();
+    log_every_nth_response(apparatus, clock, every, until, &mut rows)?;
+    Ok(rows)
+}
+
+/// The same; `rows` keeps what was logged when the session ends with an error.
+fn log_every_nth_response(
+    apparatus: &mut dyn Apparatus,
+    clock: &mut dyn Clock,
+    every: usize,
+    until: f64,
+    rows: &mut Vec<String>,
+) -> Result<(), PortError> {
     let seconds = 1.0;
     apparatus.open(clock)?;
-    let mut rows = Vec::new();
     let mut count = 0;
     let mut feeding_until = None;
     loop {
         let now = clock.now();
         let mut events = Vec::new();
-        apparatus.poll(now, &mut events)?;
-        log(&mut rows, now, &events);
+        if let Err(error) = apparatus.poll(now, &mut events) {
+            assert_eq!(events, [], "nothing comes with an error");
+            return Err(error);
+        }
+        log(rows, now, &events);
         if feeding_until.is_none() {
             count += events
                 .iter()
@@ -65,7 +80,7 @@ fn every_nth_response(
                     Err(error @ (PortError::Down | PortError::WriteFailed { .. })) => {
                         events.clear();
                         apparatus.poll(now, &mut events)?;
-                        log(&mut rows, now, &events);
+                        log(rows, now, &events);
                         rows.push(format!("{now} not delivered: {error:?}"));
                     }
                     Err(error) => return Err(error),
@@ -77,7 +92,7 @@ fn every_nth_response(
         }
         if now >= until {
             apparatus.close();
-            return Ok(rows);
+            return Ok(());
         }
         clock.wait(STEP);
     }
@@ -145,12 +160,7 @@ impl Apparatus for TextApparatus {
     }
 
     fn poll(&mut self, now: f64, events: &mut Vec<ApparatusEvent>) -> Result<(), PortError> {
-        if now >= self.fails_at {
-            return Err(PortError::Lost {
-                operation: Operation::Read,
-                cause: "unplugged".into(),
-            });
-        }
+        let before = events.len();
         while self.pieces.front().is_some_and(|(at, _)| *at <= now) {
             self.unread.push_str(self.pieces.pop_front().unwrap().1);
         }
@@ -165,6 +175,12 @@ impl Apparatus for TextApparatus {
                     seq: None,
                 }));
             }
+        }
+        if now >= self.fails_at && events.len() == before {
+            return Err(PortError::Lost {
+                operation: Operation::Read,
+                cause: "unplugged".into(),
+            });
         }
         Ok(())
     }
@@ -308,17 +324,20 @@ fn a_session_goes_on_after_the_link_is_back() {
 
 #[test]
 fn a_link_that_cannot_be_opened_again_ends_the_session() {
-    let mut text = TextApparatus::new(&[(0.5, "0 70.1\n")]);
+    // The second response is read together with the failure.
+    let mut text = TextApparatus::new(&[(0.5, "0 70.1\n"), (1.0, "1 70.6\n")]);
     text.fails_at = 1.0;
     let mut clock = ManualClock(0.0);
+    let mut rows = Vec::new();
     assert_eq!(
-        every_nth_response(&mut text, &mut clock, 9, 5.0),
+        log_every_nth_response(&mut text, &mut clock, 9, 5.0, &mut rows),
         Err(PortError::Lost {
             operation: Operation::Read,
             cause: "unplugged".into(),
         })
     );
-    assert_eq!(clock.now(), 1.0);
+    assert_eq!(rows, ["0.5 response 0", "1 response 1"]);
+    assert_eq!(clock.now(), 1.25);
 }
 
 #[test]

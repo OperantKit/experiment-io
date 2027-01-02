@@ -113,6 +113,74 @@ fn opening_discards_what_came_before() {
 }
 
 #[test]
+fn opening_forgets_what_was_not_polled_and_that_a_link_was_down() {
+    let mut apparatus = ScriptedApparatus::new(
+        info(),
+        vec![(1.0, response(0)), (1.0, down(Operation::Read, vec![0]))],
+    );
+    assert_eq!(
+        apparatus.set_output(2.0, 0, OutputCommand::On),
+        Err(PortError::Down)
+    );
+    apparatus.open(&mut ManualClock(3.0)).unwrap();
+    assert_eq!(poll(&mut apparatus, 3.0), []);
+    assert_eq!(apparatus.set_output(3.0, 0, OutputCommand::On), Ok(()));
+}
+
+#[test]
+fn a_script_need_not_be_in_the_order_of_time() {
+    let script = vec![(2.0, response(1)), (1.0, response(0)), (2.0, response(0))];
+    let mut apparatus = ScriptedApparatus::new(info(), script.clone());
+    assert_eq!(poll(&mut apparatus, 1.0), [response(0)]);
+    assert_eq!(poll(&mut apparatus, 2.0), [response(1), response(0)]);
+
+    let mut apparatus = ScriptedApparatus::new(info(), script);
+    assert_eq!(
+        poll(&mut apparatus, 2.0),
+        [response(0), response(1), response(0)]
+    );
+}
+
+#[test]
+fn what_is_about_an_input_or_output_it_does_not_have_is_dropped() {
+    let edge = |output| ApparatusEvent::OutputEdge {
+        output,
+        on: true,
+        device_time: 1.0,
+        seq: None,
+    };
+    let link_down = |inputs, outputs| ApparatusEvent::LinkDown {
+        inputs,
+        outputs,
+        operation: Operation::Read,
+        cause: "unplugged".into(),
+    };
+    let link_up = |inputs, outputs| ApparatusEvent::LinkUp { inputs, outputs };
+    let mut apparatus = ScriptedApparatus::new(
+        info(),
+        vec![
+            (1.0, response(7)),
+            (1.0, response(1)),
+            (1.0, response(2)),
+            (1.0, edge(9)),
+            (1.0, edge(2)),
+            (1.0, edge(3)),
+            // A link that carries others too is reported for those it has.
+            (2.0, link_down(vec![1, 2], vec![0, 3])),
+            (3.0, link_up(vec![1, 2], vec![0, 3])),
+            // A link that carries only others is none of this apparatus.
+            (4.0, link_down(vec![2], vec![3])),
+            (5.0, link_up(vec![2], vec![3])),
+        ],
+    );
+    assert_eq!(poll(&mut apparatus, 1.0), [response(1), edge(2)]);
+    assert_eq!(
+        poll(&mut apparatus, 5.0),
+        [link_down(vec![1], vec![0]), link_up(vec![1], vec![0])]
+    );
+}
+
+#[test]
 fn a_command_to_an_output_it_does_not_have_is_unsupported() {
     let mut apparatus = ScriptedApparatus::new(info(), vec![]);
     let result = apparatus.set_output(1.0, 3, OutputCommand::On);
@@ -197,6 +265,24 @@ fn a_failure_noticed_after_the_link_could_be_opened_is_followed_by_its_return() 
         [down(Operation::Write, vec![2]), up(vec![2])]
     );
     assert_eq!(apparatus.set_output(3.5, 2, OutputCommand::On), Ok(()));
+}
+
+#[test]
+fn a_failure_nobody_noticed_does_not_hold_back_another_link() {
+    let mut apparatus = ScriptedApparatus::new(
+        info(),
+        vec![
+            (1.0, down(Operation::Read, vec![0])),
+            (1.5, down(Operation::Write, vec![2])),
+            (2.0, up(vec![0])),
+        ],
+    );
+    assert_eq!(
+        poll(&mut apparatus, 2.0),
+        [down(Operation::Read, vec![0]), up(vec![0])]
+    );
+    assert_eq!(apparatus.set_output(2.5, 0, OutputCommand::On), Ok(()));
+    assert_eq!(apparatus.set_output(2.5, 2, OutputCommand::On), failed());
 }
 
 #[test]

@@ -34,6 +34,7 @@ fn cases() -> Vec<Case> {
                 sum: sum.to_owned(),
                 first: first
                     .split_whitespace()
+                    .filter(|n| *n != "-") // refused
                     .map(|n| n.parse().unwrap())
                     .collect(),
             }

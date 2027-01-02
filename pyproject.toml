@@ -57,7 +57,7 @@ packages = ["src/experiment_io"]
 
 [tool.hatch.build.targets.sdist]
 # The Rust workspace is not part of the Python package.
-exclude = ["/Cargo.toml", "/crates"]
+exclude = ["/Cargo.toml", "/Cargo.lock", "/crates", "/target"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

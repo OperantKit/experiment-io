@@ -60,7 +60,7 @@ def _answer(mode: Any, interval: float, width: float, seed: int) -> str:
     try:
         pulses = SyncPulses(mode=mode, interval=interval, width=width, seed=seed)
     except ValueError:
-        return "refused\t"
+        return "refused\t-"
     values = list(islice(pulses.intervals_us(), _SUMMED))
     return f"{sum(values)}\t{' '.join(map(str, values[:_SHOWN]))}"
 
@@ -79,4 +79,5 @@ def test_the_reference_is_what_this_package_answers() -> None:
     if os.environ.get("UPDATE_FIXTURES"):
         FIXTURE.parent.mkdir(exist_ok=True)
         FIXTURE.write_text(table, encoding="utf-8", newline="\n")
+    assert [row for row in table.splitlines() if row != row.rstrip()] == []
     assert FIXTURE.read_text(encoding="utf-8") == table
