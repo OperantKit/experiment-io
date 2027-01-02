@@ -213,11 +213,12 @@ fn a_link_that_fails_in_reading_takes_no_commands_until_it_works_again() {
     assert_eq!(set(1.0, 0), Err(PortError::Down));
     assert_eq!(set(2.0, 1), Err(PortError::Down));
     assert_eq!(set(2.0, 2), Ok(())); // on another link
-    assert_eq!(set(3.0, 1), Ok(()));
+    assert_eq!(set(3.0, 1), Err(PortError::Down)); // nobody was told yet
     assert_eq!(
         poll(&mut apparatus, 3.0),
         [down(Operation::Read, vec![0, 1]), up(vec![0, 1])]
     );
+    assert_eq!(apparatus.set_output(3.0, 1, OutputCommand::On), Ok(()));
 }
 
 #[test]
@@ -265,6 +266,45 @@ fn a_failure_noticed_after_the_link_could_be_opened_is_followed_by_its_return() 
         [down(Operation::Write, vec![2]), up(vec![2])]
     );
     assert_eq!(apparatus.set_output(3.5, 2, OutputCommand::On), Ok(()));
+}
+
+#[test]
+fn after_a_failed_write_the_link_is_down_until_its_return_is_polled() {
+    let mut apparatus = ScriptedApparatus::new(
+        info(),
+        vec![(1.0, down(Operation::Write, vec![2])), (2.0, up(vec![2]))],
+    );
+    assert_eq!(apparatus.set_output(3.0, 2, OutputCommand::On), failed());
+    assert_eq!(
+        apparatus.set_output(3.5, 2, OutputCommand::On),
+        Err(PortError::Down)
+    );
+    assert_eq!(
+        poll(&mut apparatus, 3.5),
+        [down(Operation::Write, vec![2]), up(vec![2])]
+    );
+    assert_eq!(apparatus.set_output(3.5, 2, OutputCommand::On), Ok(()));
+}
+
+#[test]
+fn a_link_that_failed_again_before_its_return_was_polled_is_down() {
+    let mut apparatus = ScriptedApparatus::new(
+        info(),
+        vec![
+            (1.0, down(Operation::Read, vec![0])),
+            (2.0, up(vec![0])),
+            (3.0, down(Operation::Read, vec![0])),
+            (4.0, up(vec![0])),
+        ],
+    );
+    assert_eq!(poll(&mut apparatus, 1.0).len(), 1);
+    assert_eq!(poll(&mut apparatus, 3.0).len(), 2);
+    assert_eq!(
+        apparatus.set_output(3.0, 0, OutputCommand::On),
+        Err(PortError::Down)
+    );
+    assert_eq!(poll(&mut apparatus, 4.0), [up(vec![0])]);
+    assert_eq!(apparatus.set_output(4.0, 0, OutputCommand::On), Ok(()));
 }
 
 #[test]

@@ -20,7 +20,8 @@ pub struct CommandRecord {
 ///
 /// Links fail and come back as the script says:
 ///
-/// - From a [`LinkDown`](ApparatusEvent::LinkDown) to the next
+/// - From the time of a [`LinkDown`](ApparatusEvent::LinkDown), polled or not,
+///   until [`Apparatus::poll`] hands over the next
 ///   [`LinkUp`](ApparatusEvent::LinkUp), a command to one of its outputs is
 ///   answered with [`PortError::Down`].
 /// - A `LinkDown` in writing is noticed only by a command. It waits for the
@@ -37,7 +38,7 @@ pub struct ScriptedApparatus {
     script: VecDeque<(f64, ApparatusEvent)>,
     /// What happened and was not polled yet.
     arrived: Vec<ApparatusEvent>,
-    /// The outputs on links that are down.
+    /// The outputs on links that are down, or whose return was not polled yet.
     down: Vec<usize>,
     commands: Vec<CommandRecord>,
 }
@@ -100,12 +101,8 @@ impl ScriptedApparatus {
     }
 
     fn arrive(&mut self, event: ApparatusEvent) {
-        match &event {
-            ApparatusEvent::LinkDown { outputs, .. } => self.down.extend_from_slice(outputs),
-            ApparatusEvent::LinkUp { outputs, .. } => {
-                self.down.retain(|output| !outputs.contains(output));
-            }
-            _ => {}
+        if let ApparatusEvent::LinkDown { outputs, .. } = &event {
+            self.down.extend_from_slice(outputs);
         }
         self.arrived.push(event);
     }
@@ -174,6 +171,16 @@ impl Apparatus for ScriptedApparatus {
 
     fn poll(&mut self, now: f64, events: &mut Vec<ApparatusEvent>) -> Result<(), PortError> {
         self.advance(now);
+        for event in &self.arrived {
+            match event {
+                // Again, for a link that failed once more after its return.
+                ApparatusEvent::LinkDown { outputs, .. } => self.down.extend_from_slice(outputs),
+                ApparatusEvent::LinkUp { outputs, .. } => {
+                    self.down.retain(|output| !outputs.contains(output));
+                }
+                _ => {}
+            }
+        }
         events.append(&mut self.arrived);
         Ok(())
     }

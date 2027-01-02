@@ -25,7 +25,7 @@ Rust 1.84 or newer is required. The crate is not on crates.io, and its API is no
 | `ScriptedApparatus` | An apparatus without hardware. Its events come from a list, and it keeps every command with the time of the call |
 | `SyncPulses` | The settings of [sync pulses](sync-pulses.md) |
 
-Responses and failures come in one list, so the order between them is known: what arrived before a link failed comes before `LinkDown`. An implementation opens a failed link again by itself and reports `LinkUp`. A command that could not be sent is not sent later. After such a command, one more `poll` hands over the responses that arrived before the failure and then, if the session has not seen it yet, the failure itself. The session can then log both before the command.
+Responses and failures come in one list, so the order between them is known: what arrived before a link failed comes before `LinkDown`. An implementation opens a failed link again by itself and reports `LinkUp`; until `poll` has handed that over, commands to the outputs of the link return `Down`. A command that could not be sent is not sent later. After such a command, one more `poll` hands over the responses that arrived before the failure and then, if the session has not seen it yet, the failure itself. The session can then log both before the command.
 
 ## Lights and a feeder on a scripted apparatus
 

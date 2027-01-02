@@ -214,9 +214,9 @@ pub trait Apparatus {
     /// on, and the command is not sent again later. The
     /// [`ApparatusEvent::LinkDown`] of that link was handed over before, or the
     /// next [`Apparatus::poll`] hands it over, after everything that arrived
-    /// before the failure. From `WriteFailed` to the
-    /// [`ApparatusEvent::LinkUp`] of the link, commands to its outputs return
-    /// `Down`.
+    /// before the failure. Commands to the outputs of a failed link return
+    /// `Down` until `poll` hands over its [`ApparatusEvent::LinkUp`], even if
+    /// the link works again earlier.
     ///
     /// So a session that gets one of these two errors calls `poll` once more
     /// and logs what comes before it logs the command that was not carried out.
